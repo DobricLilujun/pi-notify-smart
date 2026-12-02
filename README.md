@@ -3,7 +3,7 @@
 **Install in two commands (Pi / pi-web):**
 
 ```bash
-pi install npm:pi-notify-smart                      # or: pi install git:github.com/DobricLilujun/pi-notify
+pi install npm:pi-notify-smart                      # or: pi install git:github.com/DobricLilujun/pi-notify-smart
 # then, in any Pi session:
 /notify my.email@gmail.com      # notify for THIS session
 /notify test                    # send a test notification right now
@@ -224,7 +224,7 @@ pi_channel_test send a test email/SMS
 
 ```bash
 pi install npm:pi-notify-smart                        # published package
-pi install git:github.com/DobricLilujun/pi-notify     # git source
+pi install git:github.com/DobricLilujun/pi-notify-smart     # git source
 pi list                                               # installed sources
 pi remove npm:pi-notify-smart
 pi -e npm:pi-notify-smart                             # try it for one invocation only

@@ -59,12 +59,12 @@
   "publishConfig": {
     "access": "public"
   },
-  "homepage": "https://github.com/DobricLilujun/pi-notify#readme",
+  "homepage": "https://github.com/DobricLilujun/pi-notify-smart#readme",
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/DobricLilujun/pi-notify.git"
+    "url": "git+https://github.com/DobricLilujun/pi-notify-smart.git"
   },
   "bugs": {
-    "url": "https://github.com/DobricLilujun/pi-notify/issues"
+    "url": "https://github.com/DobricLilujun/pi-notify-smart/issues"
   }
 }
