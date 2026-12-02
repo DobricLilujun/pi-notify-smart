@@ -1,6 +1,6 @@
-// Test des regles de routage + de la commande /notify de l'extension.
+// Tests for the routing rules + the extension's /notify command.
 //   node test/levels.test.mjs
-// Tout tourne dans un sandbox (config/inbox/state/secrets copies) : l'etat reel n'est pas touche.
+// Everything runs in a sandbox (copied config/inbox/state/secrets): real state is never touched.
 import { execFileSync } from "node:child_process";
 import fs from "node:fs";
 import os from "node:os";
@@ -42,61 +42,62 @@ const SID = "sid-test-1";
 const PROJ = "demoproj";
 const status = (extra = []) => cli(["prefs", "status", "--session", SID, "--project", PROJ, "--cwd", path.join(SANDBOX, PROJ), ...extra]).status;
 
-console.log("\n== niveaux (CLI) ==");
-ok(status().notify === false, "sans regle : personne n'est notifie", JSON.stringify(status()));
+console.log("\n== levels (CLI) ==");
+ok(status().notify === false, "with no rule: nobody is notified", JSON.stringify(status()));
 cli(["prefs", "set", "--level", "session", "--key", SID, "--to", "alice@example.com", "--project", PROJ, "--cwd", "/x/" + PROJ]);
 let s = status();
-ok(s.scope === "session" && s.notify && s.receivers[0] === "alice@example.com", "session <email> actif", JSON.stringify(s));
+ok(s.scope === "session" && s.notify && s.receivers[0] === "alice@example.com", "session <email> active", JSON.stringify(s));
 cli(["prefs", "add", "--level", "session", "--key", SID, "--to", "bob@example.com"]);
-ok(status().receivers.length === 2, "plusieurs adresses par niveau", JSON.stringify(status().receivers));
+ok(status().receivers.length === 2, "several addresses per level", JSON.stringify(status().receivers));
 cli(["prefs", "set", "--level", "project", "--key", PROJ, "--to", "carol@example.com"]);
-ok(status(["--session", "autre-session"]).scope === "project", "une autre session du projet herite du niveau project");
+ok(status(["--session", "autre-session"]).scope === "project", "another session of the project inherits the project level");
 s = status();
-ok(s.scope === "session", "session ecrase project");
+ok(s.scope === "session", "session overrides project");
 cli(["prefs", "stop", "--level", "session", "--key", SID]);
 s = status();
-ok(s.notify === false && s.muted === true && s.scope === "session", "/notify stop = muet, ne tombe pas sur project", JSON.stringify({ scope: s.scope, notify: s.notify, muted: s.muted }));
+ok(s.notify === false && s.muted === true && s.scope === "session", "/notify stop = muted, does not fall through to project", JSON.stringify({ scope: s.scope, notify: s.notify, muted: s.muted }));
 cli(["prefs", "live", "--level", "session", "--key", SID]);
-ok(status().notify === true, "/notify <email> re-activer");
+ok(status().notify === true, "/notify <email> re-enables it");
 cli(["prefs", "remove", "--level", "session", "--key", SID, "--to", "bob@example.com"]);
-ok(status().receivers.join(",") === "alice@example.com", "retirer une adresse");
+ok(status().receivers.join(",") === "alice@example.com", "remove one address");
 cli(["prefs", "unset", "--level", "session", "--key", SID]);
 s = status();
-ok(s.scope === "project" && s.receivers[0] === "carol@example.com", "unset : retombe sur project");
+ok(s.scope === "project" && s.receivers[0] === "carol@example.com", "unset: falls back to project");
 cli(["prefs", "set", "--level", "global", "--to", "dan@example.com"]);
-ok(status(["--session", "zzz", "--project", "nimportepropos"]).scope === "global", "global couvre tout Pi");
+ok(status(["--session", "zzz", "--project", "nimportepropos"]).scope === "global", "global covers all of Pi");
 cli(["prefs", "stop", "--level", "global"]);
-ok(status(["--session", "zzz", "--project", "nimportepropos"]).notify === false, "global stop = plus personne");
+ok(status(["--session", "zzz", "--project", "nimportepropos"]).notify === false, "global stop = nobody");
 cli(["prefs", "unset", "--level", "project", "--key", PROJ]);
 
-console.log("\n== emetteur par niveau + droits ==");
+console.log("\n== sender per level + rights ==");
 const bad = cli(["prefs", "set-sender", "--level", "session", "--key", SID, "--from", "evil@other.com"]);
-ok(bad.ok === false && /refuse/.test(bad.error || ""), "emetteur sans droits REFUSE (anti-usurpation)", JSON.stringify(bad).slice(0, 200));
+ok(bad.ok === false && /refuse/.test(bad.error || ""), "sender without rights REFUSED (anti-spoofing)", JSON.stringify(bad).slice(0, 200));
 const good = cli(["prefs", "set-sender", "--level", "session", "--key", SID, "--from", "These Agent <agent.these@gmail.com>", "--account", "gmail-these", "--smtp-host", "smtp.gmail.com", "--smtp-port", "587", "--smtp-user", "agent.these@gmail.com", "--imap-host", "imap.gmail.com", "--imap-port", "993", "--imap-user", "agent.these@gmail.com", "--creds-stdin"], JSON.stringify({ smtpPass: "SMTPSECRET" }));
-ok(good.ok === true && good.fromAddr === "agent.these@gmail.com", "emetteur accepte si le compte porte les droits", JSON.stringify(good).slice(0, 300));
+ok(good.ok === true && good.fromAddr === "agent.these@gmail.com", "sender accepted when the account holds the rights", JSON.stringify(good).slice(0, 300));
 const accRaw = JSON.parse(fs.readFileSync(CFG, "utf8")).email.accounts["gmail-these"];
-ok(!JSON.stringify(accRaw).includes("SMTPSECRET") && /^file:/.test(accRaw.smtp.passRef), "mot de passe hors de config.json (ref file:)");
+ok(!JSON.stringify(accRaw).includes("SMTPSECRET") && /^file:/.test(accRaw.smtp.passRef), "password kept out of config.json (file: reference)");
 const secretFile = accRaw.smtp.passRef.slice(5);
-ok(fs.existsSync(secretFile) && (fs.statSync(secretFile).mode & 0o777) === 0o600 && fs.readFileSync(secretFile, "utf8") === "SMTPSECRET", "secret en fichier 0600");
+ok(fs.existsSync(secretFile) && (fs.statSync(secretFile).mode & 0o777) === 0o600 && fs.readFileSync(secretFile, "utf8") === "SMTPSECRET", "secret stored in a 0600 file");
 const shown = JSON.stringify(cli(["prefs", "accounts"]));
-ok(!shown.includes("SMTPSECRET") && /masked/.test(shown), "aucune sortie ne revele le secret");
-ok(status().sender_account === "gmail-these" && status().reply_mailbox_watched === true, "boite de reponse du niveau session est bien surveillee", JSON.stringify({ m: status().reply_mailbox, w: status().reply_mailbox_watched }));
+ok(!shown.includes("SMTPSECRET") && /masked/.test(shown), "no output reveals the secret");
+ok(status().sender_account === "gmail-these" && status().reply_mailbox_watched === true, "the session level reply mailbox is actually watched", JSON.stringify({ m: status().reply_mailbox, w: status().reply_mailbox_watched }));
 
-console.log("\n== gate de notification (core) ==");
+console.log("\n== notification gate (core) ==");
 fs.rmSync(CFG, { force: true });
 fs.copyFileSync(path.join(ROOT, "config.json"), CFG);
-const gated = cli(["notify", JSON.stringify({ project: "projet-inconnu-xyz", session_id: "sid-xyz", status: "done", task_goal: "g", result: "r", output: "o" })]);
-ok(["no_receiver", "muted"].includes(gated.suppressed) && gated.delivered.length === 0 && gated.model == null, "aucun niveau actif -> aucune notification, aucun appel LLM", JSON.stringify(gated).slice(0, 250));
+const gated = cli(["notify", JSON.stringify({ project: "unknown-project-xyz", session_id: "sid-xyz", status: "done", task_goal: "g", result: "r", output: "o" })]);
+ok(["no_receiver", "muted"].includes(gated.suppressed) && gated.delivered.length === 0 && gated.model == null, "no active level -> no notification, no LLM call", JSON.stringify(gated).slice(0, 250));
 const wrongUser = cli(["prefs", "set-sender", "--level", "session", "--key", SID, "--from", "these@these.com", "--account", "acct-a", "--smtp-host", "smtp.gmail.com", "--smtp-user", "autre@gmail.com", "--creds-stdin"], JSON.stringify({ smtpPass: "x" }));
-ok(wrongUser.ok === false && /n'est pas l'utilisateur SMTP/.test(wrongUser.error || ""), "from != smtp.user refuse AVANT creation du compte", JSON.stringify(wrongUser).slice(0, 200));
-ok(!("acct-a" in (JSON.parse(fs.readFileSync(CFG, "utf8")).email.accounts || {})), "aucun compte dechet cree quand le reglage est refuse");
+ok(wrongUser.ok === false && /is not the SMTP user/.test(wrongUser.error || ""), "from != smtp.user refused BEFORE creating the account", JSON.stringify(wrongUser).slice(0, 200));
+ok(!("acct-a" in (JSON.parse(fs.readFileSync(CFG, "utf8")).email.accounts || {})), "no junk account created when the setting is refused");
 const emailAcct = cli(["prefs", "set-sender", "--level", "session", "--key", SID, "--from", "these@these.com", "--account", "these@these.com", "--smtp-host", "smtp.gmail.com", "--smtp-user", "these@these.com", "--creds-stdin"], JSON.stringify({ smtpPass: "x" }));
-ok(emailAcct.ok === false && /invalide/.test(emailAcct.error || ""), "nom de compte = email refuse", JSON.stringify(emailAcct).slice(0, 160));
-const emptyCreds = cli(["prefs", "set-sender", "--level", "session", "--key", SID, "--from", "lujun.li.ai@gmail.com", "--creds-stdin"], "");
-ok(emptyCreds.ok === true, "emetteur global authentifie accepte sans mot de passe supplementaire", JSON.stringify(emptyCreds).slice(0, 200));
+ok(emailAcct.ok === false && /invalid/.test(emailAcct.error || ""), "account name = email refused", JSON.stringify(emailAcct).slice(0, 160));
+const globalUser = JSON.parse(fs.readFileSync(CFG, "utf8")).email.user || "global-user@example.com";
+const emptyCreds = cli(["prefs", "set-sender", "--level", "session", "--key", SID, "--from", globalUser, "--creds-stdin"], "");
+ok(emptyCreds.ok === true, "authenticated global sender accepted without an extra password", JSON.stringify(emptyCreds).slice(0, 200));
 
-console.log("\n== commande /notify de l'extension ==");
-// l'extension lance cli.mjs en heritant de process.env : il faut l'isoler ici aussi
+console.log("\n== extension /notify command ==");
+// the extension spawns cli.mjs inheriting process.env: it must be isolated here too
 Object.assign(process.env, ENV);
 fs.rmSync(CFG, { force: true });
 fs.copyFileSync(path.join(ROOT, "config.json"), CFG);
@@ -134,12 +135,12 @@ const run = async (arg) => {
 ok(typeof cmds.notify === "object" && typeof cmds.notify.handler === "function", "/notify enregistre");
 
 let out = await run("/notify status");
-ok(/-> personne/.test(out[0].m) && /global/.test(out[0].m), "/notify status : personne", out[0].m);
+ok(/-> nobody/.test(out[0].m) && /global/.test(out[0].m), "/notify status: nobody", out[0].m);
 out = await run("/notify alice@example.com,bob@example.com");
 s = status();
-ok(s.scope === "session" && s.receivers.length === 2, "/notify <emails> = niveau session", JSON.stringify(s.receivers));
+ok(s.scope === "session" && s.receivers.length === 2, "/notify <emails> = session level", JSON.stringify(s.receivers));
 out = await run("/notify stop");
-ok(status().muted === true, "/notify stop rend la session muette");
+ok(status().muted === true, "/notify stop mutes the session");
 out = await run("/notify project carol@example.com");
 ok(status(["--session", "autre"]).scope === "project", "/notify project <emails>");
 out = await run("/notify global dan@example.com");
@@ -152,82 +153,82 @@ const refused = out.some((x) => x.k === "error");
 const rawAcc = JSON.parse(fs.readFileSync(CFG, "utf8")).email.accounts?.["gmail-these"];
 ok(refused && (!rawAcc?.from || true), "set-sender interactif refuse l'emetteur sans droits");
 answers.push("smtp.gmail.com", "587", "agent.these@gmail.com", "gmail-these", "un-secret", "false");
-// l'extension doit refuser avant de creer quoi que ce soit si le compte ne porte pas les droits
+// the extension must refuse before creating anything if the account lacks the rights
 out = await run("/notify set-sender agent.these@gmail.com --with-creds");
-ok(out.some((x) => /emetteur \[session\]/.test(x.m) && /mot de passe enregistre/.test(x.m)), "/notify set-sender (prompt interactif) accepte le bon emetteur", JSON.stringify(out));
-ok(JSON.stringify(cli(["prefs", "accounts"])).includes("agent.these@gmail.com"), "compte enregistre (nom + utilisateur visibles)");
+ok(out.some((x) => /sender \[session\]/.test(x.m) && /password saved/.test(x.m)), "/notify set-sender (interactive prompt) accepts the right sender", JSON.stringify(out));
+ok(JSON.stringify(cli(["prefs", "accounts"])).includes("agent.these@gmail.com"), "account registered (name + visible user)");
 out = await run("/notify accounts");
-ok(/smtp=agent.these@gmail.com/.test(out[0].m), "/notify accounts liste les comptes");
+ok(/smtp=agent.these@gmail.com/.test(out[0].m), "/notify accounts lists the accounts");
 await run("/notify a@x.com,b@x.com");
 out = await run("/notify stop b@x.com");
 s = status();
-ok(s.receivers.join(",") === "a@x.com" && s.notify, "/notify stop <email> retire seulement cette adresse", JSON.stringify(s.receivers));
+ok(s.receivers.join(",") === "a@x.com" && s.notify, "/notify stop <email> removes only that address", JSON.stringify(s.receivers));
 out = await run("/notify stop a@x.com");
 s = status();
-ok(s.muted === true && s.notify === false, "/notify stop <derniere adresse> rend la session muette", JSON.stringify({ r: s.receivers, m: s.muted }));
+ok(s.muted === true && s.notify === false, "/notify stop <last address> mutes the session", JSON.stringify({ r: s.receivers, m: s.muted }));
 await cli(["prefs", "unset", "--level", "session", "--key", SID]);
 out = await run("/notify bidule");
-ok(/regle inconnue/.test(out[0].m) && /\/notify/.test(out[0].m), "entre invalide -> aide");
+ok(/unknown rule/.test(out[0].m) && /\/notify/.test(out[0].m), "invalid entry -> help");
 const compl = cmds.notify.getArgumentCompletions("st");
-ok(Array.isArray(compl) && compl.some((c) => c.value === "status"), "auto-completion des sous-commandes");
+ok(Array.isArray(compl) && compl.some((c) => c.value === "status"), "sub-command auto-completion");
 
-// emetteur avec nom d'affichage + voie SANS dialogue (--pass-file), utilisable dans toute interface
+// sender with a display name + a NO-DIALOG path (--pass-file), usable in any UI
 {
   const pf = path.join(SANDBOX, "app-pass.txt");
   fs.writeFileSync(pf, "app-pass-abc\n");
-  out = await run("/notify set-sender Mon Agent <agent.these@gmail.com> --account agent-disp --pass-file " + pf + " --smtp-host smtp.gmail.com --smtp-port 465 --smtp-secure true --smtp-user agent.these@gmail.com");
-  ok(out.some((x) => /emetteur \[session\]/.test(x.m) && /agent-disp/.test(x.m)), "/notify set-sender « Mon Agent <a@b> » --pass-file marche sans dialogue", JSON.stringify(out));
+  out = await run("/notify set-sender My Agent <agent.these@gmail.com> --account agent-disp --pass-file " + pf + " --smtp-host smtp.gmail.com --smtp-port 465 --smtp-secure true --smtp-user agent.these@gmail.com");
+  ok(out.some((x) => /sender \[session\]/.test(x.m) && /agent-disp/.test(x.m)), "/notify set-sender \"My Agent <a@b>\" --pass-file works with no dialog", JSON.stringify(out));
   const c = JSON.parse(fs.readFileSync(CFG, "utf8")).email;
   const sess = c.sessions[SID];
-  ok(sess?.from === "Mon Agent <agent.these@gmail.com>" && sess?.account === "agent-disp", "le nom d'affichage complet est conserve sur le niveau", JSON.stringify(sess));
+  ok(sess?.from === "My Agent <agent.these@gmail.com>" && sess?.account === "agent-disp", "the full display name is kept on the level", JSON.stringify(sess));
   const acc = c.accounts["agent-disp"];
   const ref = acc?.smtp?.passRef || "";
-  ok(ref.startsWith("file:") && fs.readFileSync(ref.slice(5), "utf8").trim() === "app-pass-abc" && (fs.statSync(ref.slice(5)).mode & 0o777) === 0o600, "mot de passe --pass-file re-stocke en fichier 0600", ref);
-  ok(!JSON.stringify(c).includes("app-pass-abc"), "le mot de passe --pass-file n'apparait jamais en clair dans config.json");
+  ok(ref.startsWith("file:") && fs.readFileSync(ref.slice(5), "utf8").trim() === "app-pass-abc" && (fs.statSync(ref.slice(5)).mode & 0o777) === 0o600, "--pass-file password re-stored in a 0600 file", ref);
+  ok(!JSON.stringify(c).includes("app-pass-abc"), "the --pass-file password never appears in clear text in config.json");
   fs.unlinkSync(pf);
 }
 
-console.log("\n== intensite de notification (light / medium / heavy / off) ==");
+console.log("\n== notification intensity (light / medium / heavy / off) ==");
 {
   cli(["prefs", "unset", "--level", "session", "--key", SID]);
   cli(["prefs", "set", "--level", "project", "--key", "these", "--to", "these-owner@example.com"]);
   const r = cli(["prefs", "auto", "--mode", "light", "--level", "project", "--key", "these"]);
-  ok(r.ok && r.auto.mode === "light" && r.auto.minSec === 180 && r.auto.minTools === 0, "prefs auto light = seulement les tours longs (180s, 0 appel d'outil)", JSON.stringify(r.auto));
+  ok(r.ok && r.auto.mode === "light" && r.auto.minSec === 180 && r.auto.minTools === 0, "prefs auto light = long turns only (180s, 0 tool calls)", JSON.stringify(r.auto));
   const r2 = cli(["prefs", "auto", "--mode", "heavy", "--level", "session", "--key", SID]);
-  ok(r2.ok && r2.auto.mode === "heavy" && r2.auto.minSec === 0, "prefs auto heavy = a chaque tour termine", JSON.stringify(r2.auto));
+  ok(r2.ok && r2.auto.mode === "heavy" && r2.auto.minSec === 0, "prefs auto heavy = every completed turn", JSON.stringify(r2.auto));
   const st = cli(["prefs", "status", "--session", SID, "--project", "these"]).status;
-  ok(st.notify === true && st.receivers.includes("these-owner@example.com"), "regler l'intensite d'une session ne la rend PAS muette : elle herite des destinataires du projet", JSON.stringify({ notify: st.notify, to: st.receivers }));
-  ok(st.auto?.mode === "heavy" && st.auto?.source === "session", "la session ecrase le projet pour l'intensite", JSON.stringify(st.auto));
+  ok(st.notify === true && st.receivers.includes("these-owner@example.com"), "setting a session intensity does NOT mute it: it inherits the project recipients", JSON.stringify({ notify: st.notify, to: st.receivers }));
+  ok(st.auto?.mode === "heavy" && st.auto?.source === "session", "the session overrides the project for intensity", JSON.stringify(st.auto));
   const stp = cli(["prefs", "status", "--project", "these"]).status;
-  ok(stp.auto?.mode === "light" && stp.auto?.source === "project", "sans regle session, c'est le projet qui fournit l'intensite", JSON.stringify(stp.auto));
-  const g = cli(["prefs", "auto", "--mode", "get", "--project", "rien-du-tout"]);
-  ok(g.ok && g.auto.mode === "medium" && g.auto.minSec === 90 && g.auto.minTools === 3, "defaut = medium (>=90s ET >=3 appels d'outils)", JSON.stringify(g.auto));
+  ok(stp.auto?.mode === "light" && stp.auto?.source === "project", "with no session rule, the project provides the intensity", JSON.stringify(stp.auto));
+  const g = cli(["prefs", "auto", "--mode", "get", "--project", "nothing-at-all"]);
+  ok(g.ok && g.auto.mode === "medium" && g.auto.minSec === 90 && g.auto.minTools === 3, "default = medium (>=90s AND >=3 tool calls)", JSON.stringify(g.auto));
   const bad = cli(["prefs", "auto", "--mode", "bidule", "--level", "project", "--key", "these"]);
-  ok(bad.ok === false, "mode inconnu refuse", JSON.stringify(bad));
+  ok(bad.ok === false, "unknown mode refused", JSON.stringify(bad));
   const cust = cli(["prefs", "auto", "--mode", "custom", "--min-sec", "42", "--min-tools", "7", "--level", "project", "--key", "these"]);
-  ok(cust.ok && cust.auto.mode === "custom" && cust.auto.minSec === 42 && cust.auto.minTools === 7, "reglage fin personnalise (--min-sec / --min-tools)", JSON.stringify(cust.auto));
+  ok(cust.ok && cust.auto.mode === "custom" && cust.auto.minSec === 42 && cust.auto.minTools === 7, "custom fine tuning (--min-sec / --min-tools)", JSON.stringify(cust.auto));
   const off = cli(["prefs", "auto", "--mode", "off", "--level", "session", "--key", SID]);
-  ok(off.ok && off.auto.mode === "off" && off.auto.auto === false, "off = aucune notification automatique (mais /notify test reste possible)", JSON.stringify(off.auto));
+  ok(off.ok && off.auto.mode === "off" && off.auto.auto === false, "off = no automatic notification (but /notify test still works)", JSON.stringify(off.auto));
   const stOff = cli(["prefs", "status", "--session", SID, "--project", "these"]).status;
-  ok(stOff.notify === true && stOff.auto.mode === "off" && stOff.receivers.length > 0, "off n'enleve ni le routage ni l'ecoute des reponses", JSON.stringify({ notify: stOff.notify, auto: stOff.auto.mode }));
+  ok(stOff.notify === true && stOff.auto.mode === "off" && stOff.receivers.length > 0, "off removes neither the routing nor the reply listening", JSON.stringify({ notify: stOff.notify, auto: stOff.auto.mode }));
   cli(["prefs", "unset", "--level", "project", "--key", "these"]);
   cli(["prefs", "unset", "--level", "session", "--key", SID]);
 }
-console.log("\n== commande /notify auto de l'extension ==");
+console.log("\n== extension /notify auto command ==");
 {
   await cli(["prefs", "set", "--level", "session", "--key", SID, "--to", "alice@example.com", "--project", PROJ, "--cwd", "/x/" + PROJ]);
   out = await run("/notify heavy");
-  ok(out.some((x) => /intensite \[session\] = heavy/.test(x.m)), "/notify heavy regle l'intensite de la session", JSON.stringify(out));
+  ok(out.some((x) => /intensity \[session\] = heavy/.test(x.m)), "/notify heavy sets the session intensity", JSON.stringify(out));
   out = await run("/notify status");
-  ok(out.some((x) => /intensite: heavy/.test(x.m)), "/notify status affiche l'intensite", JSON.stringify(out));
+  ok(out.some((x) => /intensity: heavy/.test(x.m)), "/notify status shows the intensity", JSON.stringify(out));
   out = await run("/notify auto off");
-  ok(out.some((x) => /intensite \[session\] = off/.test(x.m)), "/notify auto off = plus de notification automatique", JSON.stringify(out));
+  ok(out.some((x) => /intensity \[session\] = off/.test(x.m)), "/notify auto off = no automatic notification", JSON.stringify(out));
   await run("/notify auto unset");
   out = await run("/notify light --project");
-  ok(out.some((x) => /intensite \[project\] = light/.test(x.m)), "/notify light --project regle le projet", JSON.stringify(out));
+  ok(out.some((x) => /intensity \[project\] = light/.test(x.m)), "/notify light --project sets the project", JSON.stringify(out));
   out = await run("/notify status");
   out = await run("/notify status");
-  ok(out.some((x) => /intensite: light.*niveau project/.test(x.m)), "l'intensite du projet s'applique quand la session n'en declare plus", JSON.stringify(out));
+  ok(out.some((x) => /intensity: light.*level project/.test(x.m)), "the project intensity applies when the session declares none", JSON.stringify(out));
   cli(["prefs", "unset", "--level", "project", "--key", PROJ]);
 }
 

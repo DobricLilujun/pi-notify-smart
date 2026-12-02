@@ -1,5 +1,5 @@
 node_modules/
-# secrets et donnees personnelles : JAMAIS publies
+# secrets and personal data: NEVER published
 config.json
 config.test.json
 secrets/
@@ -9,4 +9,5 @@ inbox-archive.json
 state.json
 cards/
 *.log
-README.local.md
+NOTES-PERSONNEL.md
+scripts/audit-denylist.local.json

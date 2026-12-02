@@ -1,5 +1,5 @@
 {
-  "language": "zh",
+  "language": "en",
   "llm": {
     "provider": "auto",
     "model": "auto",
@@ -42,12 +42,12 @@
     "showWebButtons": true,
     "replyMode": "email",
     "optionsAsButtons": false,
-    "autoReplyText": "确认，按你最后一轮的方案继续。",
+    "autoReplyText": "Confirm: continue with the plan from your last turn.",
     "showRawOutput": true,
     "accounts": {},
     "inlineCard": false,
     "projects": {},
-    "continueReplyText": "追加要求：",
+    "continueReplyText": "Additional requirement: ",
     "global": {
       "enabled": false,
       "to": [

@@ -1,14 +1,14 @@
 #!/usr/bin/env node
-// CLI de test / fonctionnement autonome de pi-notify
-//   node cli.mjs judge   '<json>'      jugement seul (rien n'est envoye)
-//   node cli.mjs notify  '<json>'      jugement + envoi (SMS si decision, email)
-//   node cli.mjs ask     '<json>'      question a l'humain avec boutons (SMS + email)
-//   node cli.mjs channel '<json>'      test canal : {"channel":"sms|email|both","message":"..."}
-//   node cli.mjs serve                 serveur de reponses standalone (liens des SMS/emails)
-//   node cli.mjs pending                questions en attente + reponses non lues
-//   node cli.mjs reply <qid> <texte>    repondre depuis la machine (equivalent du bouton)
-//   node cli.mjs answers                reponses recues
-//   node cli.mjs tunnel                 tunnel cloudflared (URL publique pour le lien SMS)
+// test / standalone CLI for pi-notify
+//   node cli.mjs judge   '<json>'      judgement only (nothing is sent)
+//   node cli.mjs notify  '<json>'      judgement + delivery (email, and SMS when a decision is needed)
+//   node cli.mjs ask     '<json>'      ask the human a question (email/SMS)
+//   node cli.mjs channel '<json>'      channel test: {"channel":"sms|email|both","message":"..."}
+//   node cli.mjs serve                 standalone reply server (links used by emails/SMS)
+//   node cli.mjs pending                pending questions + unread replies
+//   node cli.mjs reply <qid> <text>     answer from the machine (same as the button)
+//   node cli.mjs answers                replies received
+//   node cli.mjs tunnel                 cloudflared tunnel (public URL for the reply link)
 import { runNotify, askHuman, ensureServer, pendingQuestions, unreplied, claimReplies } from "./lib/core.mjs";
 import { unrepliedFor, unrepliedUnowned } from "./lib/inbox.mjs";
 import { sendSms, sendEmail } from "./lib/notify.mjs";
@@ -55,7 +55,7 @@ async function readCreds(f) {
     const o = JSON.parse(raw);
     return o && typeof o === "object" ? o : {};
   } catch {
-    console.error(JSON.stringify({ ok: false, error: "creds-stdin doit etre du JSON {}" }));
+    console.error(JSON.stringify({ ok: false, error: "creds-stdin must be a JSON {}" }));
     process.exit(2);
   }
 }
@@ -117,7 +117,7 @@ switch (mode) {
     console.log("pending questions:", pendingQuestions().length, "| reponses non lues:", unreplied().length);
     const pollSec = Math.max(15, cfg.email?.imap?.pollSec || 60);
     if (cfg.email?.imap?.enabled) {
-      const tour = async () => {
+      const tick = async () => {
         try {
           const r = await pollEmailReplies(loadConfig());
           const n = (r.found || []).length;
@@ -126,11 +126,11 @@ switch (mode) {
           console.log("[poll] error:", e.message);
         }
       };
-      void tour();
-      setInterval(tour, pollSec * 1000);
+      void tick();
+      setInterval(tick, pollSec * 1000);
       console.log(`IMAP poll every ${pollSec}s (mailbox: ${cfg.email.imap.user || cfg.email.imap.host})`);
     }
-    console.log("Ctrl+C pour quitter");
+    console.log("Ctrl+C to quit");
     await new Promise(() => {});
     break;
   }
@@ -138,7 +138,7 @@ switch (mode) {
     const a = rest[0] || "status";
     if (a === "on") fs.writeFileSync(PAUSE_PATH, new Date().toISOString());
     if (a === "off") fs.rmSync(PAUSE_PATH, { force: true });
-    show({ paused: isPaused(), fichier: PAUSE_PATH });
+    show({ paused: isPaused(), file: PAUSE_PATH });
     break;
   }
   case "route": {
@@ -152,14 +152,14 @@ switch (mode) {
       const known = new Set(Object.keys(cfg.email?.projects || {}));
       const rows = detectProjects().map((p) => {
         const r = resolveRoute(cfg, p.project);
-        return { project: p.project, cwd: p.cwd, explicite: known.has(p.project), from: r.from, to: r.to, compte: r.account };
+        return { project: p.project, cwd: p.cwd, explicit: known.has(p.project), from: r.from, to: r.to, account: r.account };
       });
-      show({ defaut: routeSummary(cfg).default, projets: rows });
+      show({ default: routeSummary(cfg).default, projects: rows });
       break;
     }
     const proj = rest[1];
     if (!proj) {
-      console.error("usage: cli.mjs route list | set <projet> <from> <to[,to2,...]> [compte] | add <projet> <to[,to2]> | unset <projet>");
+      console.error("usage: cli.mjs route list | set <project> <from> <to[,to2,...]> [account] | add <project> <to[,to2]> | unset <project>");
       process.exit(1);
     }
     if (sub === "unset") {
@@ -190,7 +190,7 @@ switch (mode) {
     break;
   }
   case "prefs": {
-    // pilote de /notify (extension) : tout passe par la, pour que CLI/Web/MCP partagent la meme ecriture
+    // driver for /notify (extension): everything goes through here so CLI/Web/MCP share the same writes
     const sub = rest[0] || "status";
     const f = parseFlags(rest.slice(1));
     const level = f.level || "session";
@@ -268,11 +268,11 @@ switch (mode) {
       break;
     }
     if (sub === "test") {
-      const r = await runNotify({ project: f.project || "pi-notify", session_id: f.session || null, status: "done", task_goal: "Test des reglages de notification", result: f.msg || "Si tu lis ce mail, le routage fonctionne pour ce niveau.", output: f.msg || "Test du routage pi-notify (session/project/global).", force: true }, {});
+      const r = await runNotify({ project: f.project || "pi-notify", session_id: f.session || null, status: "done", task_goal: "Notification settings test", result: f.msg || "If you can read this email, routing works for this level.", output: f.msg || "pi-notify routing test (session/project/global).", force: true }, {});
       show({ delivered: r.delivered, route: r.route, suppressed: r.suppressed, deliveries: r.deliveries, reply: r.reply });
       break;
     }
-    console.error("usage: cli.mjs prefs status|set|add|remove|stop|live|unset|set-sender|account|accounts|auto|test|migrate [--level session|project|global] [--key ID] [--to a@x,b@x] [--from 'Pi <a@x>'] [--account N] [--smtp-host H --smtp-port P --smtp-user U] [--imap-host H --imap-user U] [--creds-stdin]\n  auto: prefs auto [light|medium|heavy|off|<secondes>] [--min-sec N --min-tools M]");
+    console.error("usage: cli.mjs prefs status|set|add|remove|stop|live|unset|set-sender|account|accounts|auto|test|migrate [--level session|project|global] [--key ID] [--to a@x,b@x] [--from 'Pi <a@x>'] [--account N] [--smtp-host H --smtp-port P --smtp-user U] [--imap-host H --imap-user U] [--creds-stdin]\n  auto: prefs auto [light|medium|heavy|off|<seconds>] [--min-sec N --min-tools M]");
     process.exit(1);
   }
   case "pending":
@@ -284,7 +284,7 @@ switch (mode) {
   case "answers": {
     const l = unreplied();
     show(l);
-    // ne consomme QUE sur demande explicite (--claim) : sinon la reponse n'est jamais injectee
+    // consumes ONLY on explicit request (--claim): otherwise the reply is never injected
     if (rest[0] === "--claim" && l.length) claimReplies(l.map((r) => r.id));
     break;
   }
@@ -298,7 +298,7 @@ switch (mode) {
     break;
   }
   case "replies": {
-    // reponses a injecter : celles de la session + les orphelines du meme projet
+    // replies to inject: this session's + orphans from the same project
     const flags = {};
     for (let i = 0; i < rest.length; i++) {
       if (rest[i] === "--session") flags.session = rest[++i];
@@ -307,7 +307,7 @@ switch (mode) {
       else if (rest[i] === "--claim") flags.claim = true;
     }
     if (flags.session) {
-      // battement de coeur : prouve que cette session est bien surveillee (visible dans `route`/page reglages)
+      // heartbeat: proves this session is actually watched (visible in `route` / the settings page)
       const st = loadState();
       st.sessions = st.sessions || {};
       st.sessions[flags.session] = { project: flags.project || null, cwd: flags.cwd || null, ts: Date.now() };
@@ -348,7 +348,7 @@ switch (mode) {
         url = m[0];
         fs.writeFileSync(TUNNEL_PATH, JSON.stringify({ url, startedAt: Date.now(), port: cfg.web.port }, null, 2));
         console.log("URL publique:", url);
-        console.log("ecrite dans tunnel.json -> les liens SMS/emails utiliseront cette base");
+        console.log("written to tunnel.json -> email/SMS links will use this base");
       }
     };
     p.stdout.on("data", onData);

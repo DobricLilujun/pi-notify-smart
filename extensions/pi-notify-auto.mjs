@@ -1,29 +1,29 @@
-// pi-notify-auto : notification + écoute des réponses email pour Pi.
+// pi-notify-auto: notification + email-reply listening for Pi.
 //
-// COMMANDE /notify (réglages par NIVEAUX, écrits dans ~/pi-notify/config.json) :
-//   /notify                      -> état de CETTE session (qui est notifié, quel émetteur, quelle boîte écoutée)
+// /notify COMMAND (settings per LEVEL, written into ~/pi-notify/config.json):
+//   /notify                      -> state of THIS session (who is notified, which sender, which mailbox is watched)
 //   /notify status               -> idem
-//   /notify a@x.com[,b@x.com]    -> notifier ces adresses pour CETTE session (+ écoute des réponses)
-//   /notify add|remove <emails>  -> ajouter / retirer une adresse de cette session
-//   /notify stop [a@x.com]       -> STOP les notifications de cette session (muet) / retirer une adresse
-//   /notify unset                -> supprimer la règle de cette session (retombe sur project/global)
-//   /notify project <emails>     -> régler tout le PROJET   (/notify project stop|unset)
-//   /notify global  <emails>     -> régler TOUT Pi           (/notify global stop|unset)
+//   /notify a@x.com[,b@x.com]    -> notify these addresses for THIS session (+ reply listening)
+//   /notify add|remove <emails>  -> add / remove an address of this session
+//   /notify stop [a@x.com]       -> STOP this session's notifications (muted) / remove an address
+//   /notify unset                -> delete this session's rule (falls back to project/global)
+//   /notify project <emails>     -> set the whole PROJECT   (/notify project stop|unset)
+//   /notify global  <emails>     -> set ALL of Pi            (/notify global stop|unset)
 //   /notify set-sender <email> [--session|--project|--global] [--account nom]
 //                                [--pass-file ~/secret.txt] [--imap-pass-file f] [--no-prompt]
 //                                [--smtp-host h --smtp-port p --smtp-user u] [--imap-host h --imap-user u]
-//                                -> émetteur + droits de la boîte émettrice (prompt interactif si nécessaire)
-//   /notify accounts             -> comptes émetteurs enregistrés (mots de passe jamais affichés)
-//   /notify test                 -> envoie une notification de test maintenant
-//   /notify help                 -> aide
+//                                -> sender + rights over the sending mailbox (interactive prompt when needed)
+//   /notify accounts             -> registered sending accounts (passwords never displayed)
+//   /notify test                 -> send a test notification right now
+//   /notify help                 -> help
 //
-// Règle par défaut voulue par l'humain : AUCUN /notify => cette session ne notifie personne.
+// Default rule required by the human: NO /notify => this session notifies nobody.
 //
 // ARCHITECTURE :
-//  - Pi instancie cette extension PAR SESSION : tout l'état est local à la fabrique.
-//  - Le poll IMAP est global (service systemd pi-notify), l'injection est par session.
-//  - Toute lecture/écriture passe par `node ~/pi-notify/cli.mjs` en sous-processus :
-//    code toujours frais, secrets transmis par stdin (jamais dans les argv).
+//  - Pi instantiates this extension PER SESSION: all state is local to the factory.
+//  - The IMAP poll is global (pi-notify systemd service), injection is per session.
+//  - Every read/write goes through `node ~/pi-notify/cli.mjs` in a subprocess:
+//    always fresh code, secrets passed over stdin (never in argv).
 
 import { execFile } from "node:child_process";
 import fs from "node:fs";
@@ -31,8 +31,8 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 
-// Chemins portables : l'extension peut vivre dans le paquet pi-notify (installe par `pi install`)
-// ou dans ~/.pi/agent/extensions/pi-notify-auto. `pi-notify` se resout depuis le paquet, sinon ~/pi-notify.
+// Portable paths: the extension may live inside the pi-notify package (installed with `pi install`)
+// or in ~/.pi/agent/extensions/pi-notify-auto. `pi-notify` resolves from the package, otherwise ~/pi-notify.
 const HERE = path.dirname(fileURLToPath(import.meta.url));
 const HOME_PKG = path.join(HERE, "..");
 const CLI =
@@ -138,23 +138,23 @@ function flagsOf(tokens) {
 }
 
 const HELP = [
-  "/notify                       etat de cette session",
-  "/notify a@x.com[,b@x.com]     notifier ces adresses (cette session)",
-  "/notify stop [a@x.com]        ne plus notifier / retirer une adresse",
-  "/notify unset                 supprimer la regle de cette session",
-  "/notify project <emails>      tout le projet      (/notify project stop)",
-  "/notify global <emails>       tout Pi             (/notify global stop)",
-  "/notify auto light|medium|heavy|off   intensite des notifs auto (= /notify light, /notify heavy...)",
-  "/notify set-sender <email> [--session|--project|--global] [--account nom]  emetteur + droits",
+  "/notify                       state of this session",
+  "/notify a@x.com[,b@x.com]     notify these addresses (this session)",
+  "/notify stop [a@x.com]        stop notifying / remove an address",
+  "/notify unset                 delete this session rule",
+  "/notify project <emails>      the whole project   (/notify project stop)",
+  "/notify global <emails>       all of Pi           (/notify global stop)",
+  "/notify auto light|medium|heavy|off   intensity of auto notifications (= /notify light, /notify heavy...)",
+  "/notify set-sender <email> [--session|--project|--global] [--account name]  sender + rights",
   "/notify accounts              comptes emetteurs   /notify test  notification de test",
 ];
 
 export default function (pi) {
-  // ---- état STRICTEMENT local à cette session ----
+  // ---- state STRICTLY local to this session ----
   let run = null;
   let cwd = null;
   let sid = null;
-  let notifyState = null; // cache du routage effectif {notify, scope, receivers}
+  let notifyState = null; // cache of the effective routing {notify, scope, receivers}
   let hintShown = false;
   const tag = () => `sid=${sid || "?"} proj=${cwd ? path.basename(cwd) : "?"}`;
 
@@ -181,20 +181,20 @@ export default function (pi) {
 
   const autoText = (a) =>
     !a
-      ? "medium (par defaut)"
-      : `${a.mode} (min ${a.minSec}s / ${a.minTools} appels_outils, regle prise au niveau ${a.source})`;
+      ? "medium (default)"
+      : `${a.mode} (min ${a.minSec}s / ${a.minTools} tool_calls, rule taken at level ${a.source})`;
 
   const statusText = (s) => {
-    if (!s) return "pi-notify: etat indisponible";
-    const who = s.notify && s.receivers?.length ? s.receivers.join(", ") : "personne";
-    const lv = (s.levels || []).map((l) => `${l.level}=${l.present ? (l.enabled ? (l.to?.length ? l.to.join("+") : "vide") : "muet") : "-"}`).join("  ");
+    if (!s) return "pi-notify: state unavailable";
+    const who = s.notify && s.receivers?.length ? s.receivers.join(", ") : "nobody";
+    const lv = (s.levels || []).map((l) => `${l.level}=${l.present ? (l.enabled ? (l.to?.length ? l.to.join("+") : "empty") : "muted") : "-"}`).join("  ");
     return [
       `pi-notify [${s.scope}] -> ${who}`,
-      `emetteur: ${s.sender || "?"}${s.sender_account ? ` (compte ${s.sender_account})` : ""}`,
-      `ecoute reponses: ${s.reply_mailbox || "desactivee"}${s.reply_mailbox && !s.reply_mailbox_watched ? " NON surveillee!" : ""}`,
-      `niveaux: ${lv}`,
-      `intensite: ${autoText(s?.auto)}`,
-      s.hint ? `astuce: ${s.hint}` : "",
+      `sender: ${s.sender || "?"}${s.sender_account ? ` (account ${s.sender_account})` : ""}`,
+      `reply listening: ${s.reply_mailbox || "disabled"}${s.reply_mailbox && !s.reply_mailbox_watched ? " NOT WATCHED!" : ""}`,
+      `levels: ${lv}`,
+      `intensity: ${autoText(s?.auto)}`,
+      s.hint ? `hint: ${s.hint}` : "",
     ]
       .filter(Boolean)
       .join("\n");
@@ -224,13 +224,13 @@ export default function (pi) {
     if (run) run.messages = event.messages || run.messages;
   });
 
-  // ---- injection des réponses : uniquement celles de CETTE session (ou orphelines du même projet) ----
+  // ---- reply injection: only THIS session's replies (or orphans of the same project) ----
   if (process.env.PI_NOTIFY_INJECT !== "0") {
     const tick = async () => {
       if (!sid || !cwd) return;
       const list = await cli(["replies", "--session", sid, "--project", projectId(), "--cwd", cwd], { timeoutMs: 60_000 });
       if (!Array.isArray(list) || !list.length) return;
-      dbg(`${tag()} tick: ${list.length} reponse(s) a injecter`);
+      dbg(`${tag()} tick: ${list.length} reply(ies) to inject`);
       const text = list
         .map(
           (r) =>
@@ -256,17 +256,17 @@ export default function (pi) {
       dbg(`${tag()} inject OK: ${list.map((r) => r.id).join(",")}`);
     };
     const timer = setInterval(() => {
-      tick().catch((e) => dbg(`${tag()} tick ERREUR: ${String(e?.message || e).slice(0, 200)}`));
+      tick().catch((e) => dbg(`${tag()} tick ERROR: ${String(e?.message || e).slice(0, 200)}`));
     }, 10_000);
     timer.unref?.();
   }
 
-  // ---- notification en fin de tour (seulement si un niveau est actif) ----
+  // ---- notification at the end of a turn (only when a level is active) ----
   pi.on("agent_settled", async (event, ctx) => {
     remember(ctx);
     const r = run;
     run = null;
-    // intensite resolution par niveau : light (>=180s) | medium (>=90s ET >=3 outils) | heavy (a chaque tour) | off
+    // intensity resolved per level: light (>=180s) | medium (>=90s AND >=3 tools) | heavy (every turn) | off
     if (!notifyState) await refreshStatus();
     const A = notifyState?.auto || null;
     const AUTO = {
@@ -276,12 +276,12 @@ export default function (pi) {
       mode: A?.mode || "medium",
     };
     if (!AUTO.enabled || process.env.PI_NOTIFY_NESTED === "1" || !r || event?.aborted) {
-      dbg(`${tag()} auto-notify PASSE (intensite=${AUTO.mode} auto=${AUTO.enabled} nested=${process.env.PI_NOTIFY_NESTED || "-"} tour=${r ? "oui" : "non"} aborted=${event?.aborted ? "oui" : "non"})`);
+      dbg(`${tag()} auto-notify SKIPPED (intensity=${AUTO.mode} auto=${AUTO.enabled} nested=${process.env.PI_NOTIFY_NESTED || "-"} tour=${r ? "oui" : "non"} aborted=${event?.aborted ? "oui" : "non"})`);
       return;
     }
     const secs = (Date.now() - r.t0) / 1000;
     if (r.toolCalls < AUTO.minToolCalls || secs < AUTO.minSeconds) {
-      dbg(`${tag()} auto-notify PASSE (intensite=${AUTO.mode}: ${Math.round(secs)}s/${r.toolCalls} appels_outils < ${AUTO.minSeconds}s/${AUTO.minToolCalls})`);
+      dbg(`${tag()} auto-notify SKIPPED (intensity=${AUTO.mode}: ${Math.round(secs)}s/${r.toolCalls} tool_calls < ${AUTO.minSeconds}s/${AUTO.minToolCalls})`);
       return;
     }
     const d = digest(r);
@@ -294,8 +294,8 @@ export default function (pi) {
     if (notifyState && !notifyState.notify) {
       if (!hintShown) {
         hintShown = true;
-        ctx.ui.notify(`pi-notify: personne n'est notifie pour cette session (/notify absent). Activer: /notify <email>`, "warning");
-        dbg(`${tag()} auto-notify IGNORE (aucun destinataire)`);
+        ctx.ui.notify(`pi-notify: nobody is notified for this session (no /notify). Enable it: /notify <email>`, "warning");
+        dbg(`${tag()} auto-notify IGNORED (no receiver)`);
       }
       return;
     }
@@ -340,7 +340,7 @@ export default function (pi) {
   };
 
   pi.registerCommand("notify", {
-    description: "Regler la notification de CE niveau : /notify <email> | stop | status | project <emails> | global <emails> | set-sender <email>",
+    description: "Set the notification of THIS level: /notify <email> | stop | status | project <emails> | global <emails> | set-sender <email>",
     getArgumentCompletions: (prefix) => {
       const words = ["status", "stop", "unset", "add", "remove", "project", "global", "auto", "light", "medium", "heavy", "off", "set-sender", "accounts", "test", "help"];
       const p = String(prefix || "");
@@ -384,8 +384,8 @@ export default function (pi) {
           }
           await refreshStatus();
           const a = r.auto;
-          say(`intensite [${level}] = ${a.mode} (min ${a.minSec}s / ${a.minTools} appels_outils, source ${a.source})
-light: les tours longs | medium: par defaut | heavy: a chaque tour termine | off: jamais auto`, "info");
+          say(`intensity [${level}] = ${a.mode} (min ${a.minSec}s / ${a.minTools} tool_calls, source ${a.source})
+light: long turns only | medium: default | heavy: every completed turn | off: never automatic`, "info");
         } catch (e) {
           say(`pi-notify: ${e.message}`, "error");
         }
@@ -398,8 +398,8 @@ light: les tours longs | medium: par defaut | heavy: a chaque tour termine | off
       if (first === "accounts") {
         try {
           const r = await cli(["prefs", "accounts"]);
-          const rows = (r.accounts || []).map((a) => `${a.name}: smtp=${a.smtp?.user || "-"}@${a.smtp?.host || "-"} secret=${a.smtp?.secret?.set ? "oui" : "non"} imap=${a.imap?.user || "-"}`);
-          say(rows.join("\n") || "aucun compte", "info");
+          const rows = (r.accounts || []).map((a) => `${a.name}: smtp=${a.smtp?.user || "-"}@${a.smtp?.host || "-"} secret=${a.smtp?.secret?.set ? "yes" : "no"} imap=${a.imap?.user || "-"}`);
+          say(rows.join("\n") || "no account", "info");
         } catch (e) {
           say(`pi-notify: ${e.message}`, "error");
         }
@@ -416,9 +416,9 @@ light: les tours longs | medium: par defaut | heavy: a chaque tour termine | off
         return;
       }
 
-      // /notify set-sender <email> [niveau] [compte/flags]
+      // /notify set-sender <email> [level] [account/flags]
       if (first === "set-sender" || first === "sender") {
-        // "Mon Agent <a@b.c>" arrive en plusieurs tokens : on recolle l'emetteur complet
+        // "My Agent <a@b.c>" arrives as several tokens: re-join the full sender
         let from = typeof f.from === "string" ? f.from : null;
         if (!from) {
           const parts = [];
@@ -433,7 +433,7 @@ light: les tours longs | medium: par defaut | heavy: a chaque tour termine | off
           f._.splice(0, i);
         }
         if (!from) {
-          say("usage: /notify set-sender <email-emetteur> [--session|--project|--global] [--account nom]", "warning");
+          say("usage: /notify set-sender <sender-email> [--session|--project|--global] [--account name]", "warning");
           return;
         }
         const level = levelFromFlags({ global: f.global, project: f.project, session: f.session }, first);
@@ -454,24 +454,24 @@ light: les tours longs | medium: par defaut | heavy: a chaque tour termine | off
         };
         const wantCreds = f["with-creds"] === true || f.pass === true || (!account && (smtp.host || smtp.user));
 
-        // mots de passe : JAMAIS dans les argv -> prompts UI (ou fichier) puis stdin
+        // passwords: NEVER in argv -> UI prompts (or a file) then stdin
         let creds = {};
         const readPassFile = (p) => {
           try {
             const v = fs.readFileSync(String(p), "utf8").trim();
             if (!v) return null;
-            dbg(`${tag()} mot de passe lu depuis un fichier (jamais affiche)`);
+            dbg(`${tag()} password read from a file (never displayed)`);
             return v;
           } catch (e) {
-            say(`impossible de lire ${p}: ${e.message}`, "error");
+            say(`cannot read ${p}: ${e.message}`, "error");
             return null;
           }
         };
         if (typeof f["pass-file"] === "string") creds.smtpPass = readPassFile(f["pass-file"]);
         if (typeof f["imap-pass-file"] === "string") creds.imapPass = readPassFile(f["imap-pass-file"]);
-        // un dialogue perdu (UI non supportee ou fermee) ne doit JAMAIS bloquer la session.
-        // En contexte de commande, pi-web ne rend pas toujours les dialogues : on met un delai
-        // court et on explique comment saisir les droits (page reglages / CLI stdin / env MCP).
+        // a lost dialog (UI unsupported or closed) must NEVER block the session.
+        // In a command context pi-web does not always render dialogs: we use a short
+        // timeout and explain how to enter the rights (settings page / CLI stdin / MCP env).
         const PROMPT_TIMEOUT_MS = Number(process.env.PI_NOTIFY_PROMPT_TIMEOUT_MS || 45000);
         const withTimeout = (promise, label) =>
           Promise.race([
@@ -479,7 +479,7 @@ light: les tours longs | medium: par defaut | heavy: a chaque tour termine | off
             new Promise((res) => setTimeout(() => res({ __timeout: true }), PROMPT_TIMEOUT_MS)),
           ]).then((v) => {
             if (v && v.__timeout) {
-              dbg(`${tag()} ${label} : dialogue sans reponse apres ${Math.round(PROMPT_TIMEOUT_MS / 1000)}s (annule)`);
+              dbg(`${tag()} ${label} : no answer from dialog after ${Math.round(PROMPT_TIMEOUT_MS / 1000)}s (cancelled)`);
               return null;
             }
             return v;
@@ -490,24 +490,24 @@ light: les tours longs | medium: par defaut | heavy: a chaque tour termine | off
         };
         const wantCredsForced = f["no-prompt"] === true ? false : wantCreds || f["prompt"] === true;
         if (wantCredsForced) {
-          dbg(`${tag()} set-sender: ui=[${Object.keys(ctx.ui || {}).join(",")}] delai_dialogue=${PROMPT_TIMEOUT_MS}ms`);
-          if (!smtp.host) smtp.host = await ask("SMTP host de la boite emettrice (ex smtp.gmail.com):", "smtp.gmail.com");
+          dbg(`${tag()} set-sender: ui=[${Object.keys(ctx.ui || {}).join(",")}] dialog_timeout=${PROMPT_TIMEOUT_MS}ms`);
+          if (!smtp.host) smtp.host = await ask("SMTP host of the sending mailbox (e.g. smtp.gmail.com):", "smtp.gmail.com");
           if (!smtp.port) smtp.port = Number(await ask("SMTP port:", "587")) || 587;
           smtp.secure = smtp.port === 465;
-          if (!smtp.user) smtp.user = await ask("Utilisateur SMTP (= l'adresse emettrice, identique a l'emetteur):", from);
-          if (!account) account = await ask("Nom du compte a creer (ex gmail-these):", `pi-${(smtp.user || from || "").split("@")[0]}`);
-          if (!creds.smtpPass && typeof ctx.ui.input === "function") creds.smtpPass = await ask(`Mot de passe / app-password SMTP de ${smtp.user || from} (stocke en fichier 0600):`, "");
-          const withImap = creds.imapPass || imap.host ? true : await withTimeout(ctx.ui.confirm("Ecouter aussi les reponses de cette boite (IMAP)?", "Sinon les reponses email ne seront pas recuperees."), "confirm(IMAP)");
+          if (!smtp.user) smtp.user = await ask("SMTP user (= the sending address, same as the sender):", from);
+          if (!account) account = await ask("Name of the account to create (e.g. gmail-these):", `pi-${(smtp.user || from || "").split("@")[0]}`);
+          if (!creds.smtpPass && typeof ctx.ui.input === "function") creds.smtpPass = await ask(`SMTP password / app-password of ${smtp.user || from} (stored in a 0600 file):`, "");
+          const withImap = creds.imapPass || imap.host ? true : await withTimeout(ctx.ui.confirm("Also listen to replies in this mailbox (IMAP)?", "Otherwise email replies will not be collected."), "confirm(IMAP)");
           if (withImap) {
             if (!imap.host) imap.host = await ask("IMAP host:", "imap.gmail.com");
             if (!imap.port) imap.port = Number(await ask("IMAP port:", "993")) || 993;
             if (!imap.user) imap.user = await ask("IMAP user:", smtp.user);
-            if (!imap.mailbox) imap.mailbox = await ask("Boite a surveiller:", "INBOX");
-            if (!creds.imapPass) creds.imapPass = await ask("Mot de passe IMAP:", "");
+            if (!imap.mailbox) imap.mailbox = await ask("Mailbox to watch:", "INBOX");
+            if (!creds.imapPass) creds.imapPass = await ask("IMAP password:", "");
           }
-          const manquant = [!smtp.host && "SMTP host", !smtp.user && "SMTP user", !account && "nom de compte", !creds.smtpPass && "mot de passe SMTP"].filter(Boolean);
-          if (manquant.length) {
-            say(`regler l'emetteur interrompu : ${manquant.join(", ")} non fournis (dialoge annule ou non supporte ici).\nAlternative : page reglages pi-notify (champ mot de passe, ecrit dans un fichier 0600) ou Settings>MCP de pi-web (env PI_NOTIFY_SMTP_*).`, "warning");
+          const missing = [!smtp.host && "SMTP host", !smtp.user && "SMTP user", !account && "account name", !creds.smtpPass && "SMTP password"].filter(Boolean);
+          if (missing.length) {
+            say(`setting the sender was interrupted: ${missing.join(", ")} not provided (dialog cancelled or unsupported here).\nAlternative: the pi-notify settings page (password field, written to a 0600 file) or pi-web Settings > MCP (env PI_NOTIFY_SMTP_*).`, "warning");
             return;
           }
         }
@@ -536,11 +536,11 @@ light: les tours longs | medium: par defaut | heavy: a chaque tour termine | off
             { stdin: JSON.stringify(creds), timeoutMs: 120_000 },
           );
           if (!r.ok) {
-            const known = (r.accounts || []).map((a) => `${a.name}(${a.smtp_user || "sans utilisateur"})`).join(", ");
-            say(`emetteur REFUSE: ${r.error}\ncomptes connus: ${known || "aucun"}\n${r.needs || ""}`, "error");
+            const known = (r.accounts || []).map((a) => `${a.name}(${a.smtp_user || "no user"})`).join(", ");
+            say(`sender REFUSED: ${r.error}\nknown accounts: ${known || "none"}\n${r.needs || ""}`, "error");
             return;
           }
-          say(`emetteur [${r.level}] = ${r.from} via compte ${r.account} (${r.smtp.user}@${r.smtp.host}:${r.smtp.port}, mot de passe ${r.smtp.has_password ? "enregistre" : "ABSENT"})`, "info");
+          say(`sender [${r.level}] = ${r.from} via account ${r.account} (${r.smtp.user}@${r.smtp.host}:${r.smtp.port}, password ${r.smtp.has_password ? "saved" : "MISSING"})`, "info");
           await refreshStatus();
         } catch (e) {
           say(`pi-notify: ${e.message}`, "error");
@@ -569,7 +569,7 @@ light: les tours longs | medium: par defaut | heavy: a chaque tour termine | off
         sub = "set";
         f._ = tokens;
       } else {
-        say(`regle inconnue: "${tokens.join(" ")}"\n${HELP.join("\n")}`, "warning");
+        say(`unknown rule: "${tokens.join(" ")}"\n${HELP.join("\n")}`, "warning");
         return;
       }
 
@@ -577,20 +577,20 @@ light: les tours longs | medium: par defaut | heavy: a chaque tour termine | off
         let r;
         const adresses = (f._ || []).filter((x) => isEmailish(x));
         if (sub === "stop" && adresses.length) {
-          // /notify stop <email> : retire cette adresse ; si c'etait la derniere, la session devient muette
+          // /notify stop <email>: remove that address; if it was the last one, the session becomes muted
           r = await cli(["prefs", "remove", "--level", level, ...(key ? ["--key", key] : []), "--to", adresses.join(",")]);
-          const apres = (r?.rule?.to || []).length;
-          if (!apres && key) await cli(["prefs", "stop", "--level", level, "--key", key]);
+          const remaining = (r?.rule?.to || []).length;
+          if (!remaining && key) await cli(["prefs", "stop", "--level", level, "--key", key]);
         } else if (sub === "stop" || sub === "live") r = await cli(["prefs", sub, "--level", level, ...(key ? ["--key", key] : [])]);
         else if (sub === "unset") r = await cli(["prefs", "unset", "--level", level, ...(key ? ["--key", key] : [])]);
         else if (sub === "remove") r = await cli(["prefs", "remove", "--level", level, ...(key ? ["--key", key] : []), "--to", (f._ || []).join(",")]);
         else r = await cli(["prefs", sub, "--level", level, ...(key ? ["--key", key] : []), "--to", (f._ || []).join(","), "--project", projectId(), "--cwd", cwd || process.cwd(), "--label", String(ctx.sessionManager?.getSessionName?.() || "")]);
         if (!r.ok) {
-          say(`pi-notify: ${r.error || "echec"}${r.bad ? ` (invalides: ${r.bad.join(",")})` : ""}`, "error");
+          say(`pi-notify: ${r.error || "failure"}${r.bad ? ` (invalides: ${r.bad.join(",")})` : ""}`, "error");
           return;
         }
         const s = await refreshStatus();
-        const label = sub === "stop" ? "notifier" : sub === "unset" ? "retire" : sub === "remove" ? "adresse retiree" : sub === "live" ? "reactive" : "notifie";
+        const label = sub === "stop" ? "muted" : sub === "unset" ? "removed" : sub === "remove" ? "address removed" : sub === "live" ? "re-enabled" : "notifies";
         const txt = s ? statusText(s).replace(/^pi-notify \[[^\]]+\] -> /, "").replace(/^pi-notify /, "") : "?";
         say(`${label} [${level}] -> ${txt}`, s?.notify ? "info" : "warning");
       } catch (e) {

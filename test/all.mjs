@@ -1,4 +1,4 @@
-// Lance toute la suite de tests pi-notify (tout en sandbox, l'etat reel n'est jamais touche).
+// Runs the whole pi-notify test suite (everything in a sandbox, real state is never touched).
 import { execFileSync } from "node:child_process";
 const suites = ["test/levels.test.mjs", "test/reply.test.mjs", "test/paths.test.mjs"];
 let failed = [];
@@ -12,5 +12,5 @@ for (const s of suites) {
     failed.push(s);
   }
 }
-console.log(`\n==== suites echouees: ${failed.length ? failed.join(", ") : "aucune"} ====`);
+console.log(`\n==== failed suites: ${failed.length ? failed.join(", ") : "none"} ====`);
 process.exit(failed.length ? 1 : 0);

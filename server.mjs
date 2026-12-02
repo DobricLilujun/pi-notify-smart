@@ -12,33 +12,33 @@ import { CONFIG_PATH } from "./lib/config.mjs";
 import { syncEnvDefaultsToConfig } from "./lib/routes.mjs";
 
 const taskSchema = {
-  project: z.string().describe("Nom du projet / repo concerne"),
-  task_goal: z.string().describe("Objectif de la tache telle qu'elle etait demandee"),
+  project: z.string().describe("project / repository concerned"),
+  task_goal: z.string().describe("goal of the task as it was requested"),
   result: z
     .string()
-    .describe("Resume fidele de ce qui a ete fait + preuves (tests, commandes, sorties). Ne pas enjoliver."),
+    .describe("faithful summary of what was done + evidence (tests, commands, output). Do not embellish."),
   output: z
     .string()
     .optional()
-    .describe("TA DERNIERE sortie (texte brut, tel que vu par l'utilisateur). C'est ce qui est affiche dans l'email: ne resumer pas ici."),
+    .describe("YOUR LAST output (raw text, exactly as seen by the user). This is what the email shows: do not summarize here."),
   status: z
     .enum(["auto", "done", "needs_decision", "failed"])
     .optional()
-    .describe("auto = laisse le LLM decider; needs_decision/failed forcent une alerte humaine"),
-  question: z.string().optional().describe("La question precise posee a l'humain, si oui ou non il faut trancher"),
-  options: z.array(z.string()).optional().describe("Options proposees a l'humain"),
-  artifacts: z.array(z.string()).optional().describe("Fichiers, URLs, commits produits"),
-  notes: z.string().optional().describe("Contexte additionnel"),
+    .describe("auto = let the LLM decide; needs_decision/failed force a human alert"),
+  question: z.string().optional().describe("the exact question asked to the human, whether a decision is needed"),
+  options: z.array(z.string()).optional().describe("options offered to the human"),
+  artifacts: z.array(z.string()).optional().describe("files, URLs, commits produced"),
+  notes: z.string().optional().describe("additional context"),
   hard_requirement: z
     .string()
     .optional()
-    .describe("Si l'agent sait deja qu'il attend l'humain (ex: SMTP manquant), l'indiquer ici"),
-  force: z.boolean().optional().describe("Reenvoie meme si une notification identique part il y a <15 min"),
+    .describe("if the agent already knows it is waiting on the human (e.g. missing SMTP), say so here"),
+  force: z.boolean().optional().describe("resend even if an identical notification went out less than 15 min ago"),
 };
 
 const server = new McpServer(
   { name: "pi-notify", version: "0.1.0" },
-  { instructions: "Notifie l'humain (SMS Free Mobile + email) quand une tache Pi se termine ou attend une decision." },
+  { instructions: "Notify the human (email, and Free Mobile SMS if enabled) when a Pi task finishes or awaits a decision." },
 );
 
 function out(obj, pngPath) {
@@ -54,11 +54,11 @@ function out(obj, pngPath) {
 server.registerTool(
   "pi_notify",
   {
-    title: "Notifier la fin de tache (jugement LLM + SMS + email)",
+    title: "Notify task completion (LLM judgement + email/SMS)",
     description:
-      "A APPELER a la fin de chaque tache deleguee/longue. Le serveur demande au LLM de Pi de juger si un HUMAIN doit intervenir. " +
-      "Si oui: SMS + email avec la carte 'DECISION REQUISE' (prioritaire). Sinon: simple notification de fin. " +
-      "Renvoie needs_human pour que l'agent sache s'il doit rester bloque en attente de reponse.",
+      "CALL AT THE END of every delegated/long task. The server asks Pi's own LLM to judge whether a HUMAN must intervene. " +
+      "If yes: an email (and SMS) carrying a 'DECISION REQUIRED' card (priority). Otherwise: a plain completion notice. " +
+      "Returns needs_human so the agent knows whether it must stay blocked waiting for an answer.",
     inputSchema: taskSchema,
   },
   async (input) => {
@@ -70,8 +70,8 @@ server.registerTool(
 server.registerTool(
   "pi_judge_only",
   {
-    title: "Juger sans rien envoyer",
-    description: "Meme jugement LLM + carte generee, mais AUCUN SMS/email. Utile pour tester le seuil de decision.",
+    title: "Judge without sending anything",
+    description: "Same LLM judgement + generated card, but NO email/SMS. Useful to test the decision threshold.",
     inputSchema: { ...taskSchema, dry_run: z.boolean().optional() },
   },
   async (input) => {
@@ -83,8 +83,8 @@ server.registerTool(
 server.registerTool(
   "pi_channel_test",
   {
-    title: "Tester les canaux SMS/email",
-    description: "Envoie un message de test sur un canal (sms|email|both) et rapporte le code HTTP Free / la reponse SMTP.",
+    title: "Test the email/SMS channels",
+    description: "Sends a test message on a channel (sms|email|both) and reports the Free HTTP code / the SMTP response.",
     inputSchema: {
       channel: z.enum(["sms", "email", "both"]).default("both"),
       message: z.string().optional(),
@@ -97,7 +97,7 @@ server.registerTool(
     if (channel !== "email") res.sms = await sendSms(txt, cfg);
     if (channel !== "sms")
       res.email = await sendEmail(
-        { subject: "[pi-notify] test canal email", html: `<pre>${txt}</pre>`, text: txt },
+        { subject: "[pi-notify] email channel test", html: `<pre>${txt}</pre>`, text: txt },
         cfg,
       );
     return out(res);
@@ -107,18 +107,18 @@ server.registerTool(
 server.registerTool(
   "pi_ask",
   {
-    title: "Demander une decision a l'humain (boutons SMS + email)",
+    title: "Ask the human for a decision (email/SMS buttons)",
     description:
-      "Envoie une question a l'humain : SMS Free avec un lien + email avec des BOUTONS cliquables et une zone de texte libre. " +
-      "La reponse est enregistree localement ; relis-la avec pi_get_reply (ou elle sera injectee dans la session Pi par l'extension). " +
-      "Utilise ca quand tu es bloque et que tu as besoin d'un choix / d'une info.",
+      "Sends a question to the human: an email with a one-click reply button and a free-text area (plus a Free SMS with a link when enabled). " +
+      "The answer is stored locally; read it with pi_get_reply (or the extension injects it back into the Pi session). " +
+      "Use this when you are blocked and need a choice / a piece of information.",
     inputSchema: {
       project: z.string(),
-      question: z.string().describe("La question exacte, courte"),
-      options: z.array(z.string()).max(6).optional().describe("Boutons proposes (max 6)"),
-      reason: z.string().optional().describe("Pourquoi tu bloques"),
-      note: z.string().optional().describe("Contexte utile au choix"),
-      waitSeconds: z.number().min(0).max(120).optional().describe("Bloquer l'appel jusqua la reponse (0-120s)"),
+      question: z.string().describe("the exact question, short"),
+      options: z.array(z.string()).max(6).optional().describe("suggested buttons (max 6)"),
+      reason: z.string().optional().describe("why you are blocked"),
+      note: z.string().optional().describe("context useful for the choice"),
+      waitSeconds: z.number().min(0).max(120).optional().describe("block the call until the answer arrives (0-120s)"),
     },
   },
   async (input) => {
@@ -132,8 +132,8 @@ server.registerTool(
 server.registerTool(
   "pi_pending",
   {
-    title: "Questions en attente + reponses pas encore lues",
-    description: "Liste les questions envoyees a l'humain qui attendent encore, et les reponses recues non injectees.",
+    title: "Pending questions + replies not read yet",
+    description: "Lists the questions sent to the human that are still open, and the replies received but not injected.",
     inputSchema: {},
   },
   async () => out({
@@ -146,10 +146,10 @@ server.registerTool(
 server.registerTool(
   "pi_check_email",
   {
-    title: "Relire la boite mail (reponses par email)",
+    title: "Re-read the mailbox (email replies)",
     description:
-      "Relance le poll IMAP : recupere les reponses envoyees par email aux notifications (sujet contenant #pn:<id>), " +
-      "les enregistre comme reponses. Utile si l'humain a repondu au mail au lieu de cliquer un bouton.",
+      "Runs the IMAP poll again: collects replies sent by email to notifications (subject containing #pn:<id>) " +
+      "and records them as answers. Useful if the human answered the mail instead of clicking a button.",
     inputSchema: {},
   },
   async () => out(await pollEmailReplies(loadConfig())),
@@ -158,10 +158,10 @@ server.registerTool(
 server.registerTool(
   "pi_get_reply",
   {
-    title: "Recuperer la reponse de l'humain",
+    title: "Fetch the human's reply",
     description:
-      "Renvoie la reponse a une question (par id, ou la plus récente). Peut bloquer jusqua 'waitSeconds' en attendant le clic sur le bouton / l'envoi par le lien. " +
-      "Marque la reponse comme lue pour ne pas la reinjecter.",
+      "Returns the answer to a question (by id, or the most recent one). Can block up to 'waitSeconds' waiting for the button click / link submission. " +
+      "Marks the answer as read so it is not injected twice.",
     inputSchema: {
       question_id: z.string().optional(),
       waitSeconds: z.number().min(0).max(120).default(0),
@@ -171,7 +171,7 @@ server.registerTool(
   async ({ question_id, waitSeconds, claim }) => {
     const res = await waitForReply(question_id, waitSeconds);
     if (res?.found && claim) claimReplies([res.reply.id]);
-    return out(res || { found: false, reason: "aucune reponse" });
+    return out(res || { found: false, reason: "no answer" });
   },
 );
 
@@ -195,7 +195,7 @@ async function waitForReply(questionId, waitSeconds = 0) {
       const list = unreplied();
       if (list.length) return { found: true, answer: list[list.length - 1].answer, reply: list[list.length - 1] };
       const pend = pendingQuestions();
-      if (!pend.length) return { found: false, reason: "aucune question en attente" };
+      if (!pend.length) return { found: false, reason: "no pending question" };
     }
     if (Date.now() >= deadline) return { found: false, reason: "timeout", pending: pendingQuestions().map((q) => ({ id: q.id, question: q.question })) };
     await new Promise((r) => setTimeout(r, 2000));
@@ -203,7 +203,7 @@ async function waitForReply(questionId, waitSeconds = 0) {
 }
 
 await ensureServer(loadConfig());
-// reglages par defaut fournis par l'env du serveur MCP (editables dans les settings de pi-web, champ env de mcp.json)
+// default settings provided by the MCP server environment (editable in pi-web settings, the env field of mcp.json)
 try {
   const sync = syncEnvDefaultsToConfig(CONFIG_PATH);
   if (sync?.synced) {
@@ -211,7 +211,7 @@ try {
     console.error(`pi-notify: email routing synced from MCP env [${proj}] -> to=${JSON.stringify(sync.to)}`);
   }
 } catch (e) {
-  console.error("pi-notify: sync env echouee:", e.message);
+  console.error("pi-notify: env sync failed:", e.message);
 }
 
 await server.connect(new StdioServerTransport());

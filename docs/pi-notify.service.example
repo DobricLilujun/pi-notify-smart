@@ -1,5 +1,17 @@
+# pi-notify reply server (email/SMS reply links + IMAP polling)
+#
+# Install as a user service:
+#   mkdir -p ~/.config/systemd/user
+#   cp docs/pi-notify.service.example ~/.config/systemd/user/pi-notify.service
+#   systemctl --user daemon-reload && systemctl --user enable --now pi-notify
+#   systemctl --user status pi-notify          # the web UI is then on http://<LAN-IP>:8790
+#
+# The service does two things: it serves the reply/settings pages, and it polls the
+# watched mailboxes (IMAP) for human replies every 60 s so they can be injected back
+# into the Pi session that asked the question.
+
 [Unit]
-Description=pi-notify repondeur (liens de reponse des SMS/emails)
+Description=pi-notify reply server (reply links + IMAP polling)
 After=network-online.target
 
 [Service]
@@ -8,6 +20,9 @@ WorkingDirectory=%h/pi-notify
 ExecStart=%h/.local/bin/node %h/pi-notify/cli.mjs serve
 Restart=always
 RestartSec=5
+# optional overrides (never put passwords in this file, use file:/env: references):
+# Environment=PI_NOTIFY_WEB_PORT=8790
+# Environment=PI_NOTIFY_IMAP_PASS_REF=file:%h/pi-notify/secrets/global.imap.txt
 
 [Install]
 WantedBy=default.target
