@@ -1,6 +1,6 @@
 // Runs the whole pi-notify test suite (everything in a sandbox, real state is never touched).
 import { execFileSync } from "node:child_process";
-const suites = ["test/levels.test.mjs", "test/reply.test.mjs", "test/paths.test.mjs"];
+const suites = ["test/levels.test.mjs", "test/reply.test.mjs", "test/paths.test.mjs", "test/cards.test.mjs"];
 let failed = [];
 for (const s of suites) {
   console.log(`\n######## ${s} ########`);

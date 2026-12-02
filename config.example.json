@@ -78,6 +78,11 @@
   "notify": {
     "oneEmailPerSession": true,
     "perSessionCooldownSec": 90,
-    "reuseOpenQuestion": true
+    "reuseOpenQuestion": true,
+    "reminder": {
+      "enabled": true,
+      "intervalMin": 30,
+      "maxTotal": 5
+    }
   }
 }

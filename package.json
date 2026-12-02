@@ -1,6 +1,6 @@
 {
   "name": "pi-notify-smart",
-  "version": "1.1.0",
+  "version": "1.2.0",
   "description": "Pi / pi-web notification pipeline: the agent judges with its own model when a human must step in, sends a replyable email card, and injects the email reply back into the exact Pi session. Per-level routing (session/project/global), intensity tiers light/medium/heavy/off, per-level sender with mailbox rights, secrets kept out of config.",
   "main": "cli.mjs",
   "bin": {

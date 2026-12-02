@@ -1,5 +1,22 @@
 # Changelog pi-notify
 
+## 1.2.0 - 2026-12-02
+
+- **A - Direct reply unblocks the session**: when the human types directly in the Pi session (console / pi-web),
+  the session's open cards are CLOSED (`superseded`): they stop blocking new notifications and refuse late email
+  replies. Hooked on the `input` event (source interactive/rpc; extension-injected turns never count).
+  New CLI: `cli.mjs close <qid...> | close --session SID [--project P] [--reason R]`.
+- **B - Only decision/failure cards hold the exclusive slot**: a "done" card never reuses and never blocks another
+  card (each gets its own question + email, still subject to the per-session cooldown). Questions now carry `kind`.
+- **Reminders**: an unanswered card is re-mailed every 30 min (`notify.reminder.intervalMin`), max 5 emails in total
+  (`maxTotal`); the reminder subject/body show `Reminder n/5` (提醒 n/5) and the card page shows the count.
+  A failed reminder retries later without burning one of the 5 slots. Scan: extension tick (60 s) + `serve` loop (5 min,
+  covers closed sessions).
+- **Robustness**: the LLM judge no longer crashes the pipeline when the Pi model is unresolvable (heuristic fallback);
+  the `pi --print` LLM fallback no longer loads the extension (print/nested pi skips every hook - no stray questions
+  in the parent's inbox).
+- Tests: `test/cards.test.mjs` (A/B/reminder behaviour). Suite: 107 assertions.
+
 ## 1.1.0 - 2026-12-02
 
 - **English only**: every CLI/extension/web/error/test string is now English (the French strings are gone). Card language

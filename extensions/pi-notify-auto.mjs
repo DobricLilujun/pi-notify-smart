@@ -40,7 +40,7 @@ const CLI =
   (fs.existsSync(path.join(HOME_PKG, "cli.mjs")) ? path.join(HOME_PKG, "cli.mjs") : path.join(os.homedir(), "pi-notify", "cli.mjs"));
 const NODE = process.env.PI_NOTIFY_NODE || process.execPath;
 const DEBUG = process.env.PI_NOTIFY_DEBUG_LOG || path.join(os.homedir(), ".pi", "agent", "extensions", "pi-notify-auto", "debug.log");
-const VERSION = "pkg-1.1.0";
+const VERSION = "pkg-1.2.0";
 
 const dbg = (m) => {
   try {
@@ -200,6 +200,14 @@ export default function (pi) {
       .join("\n");
   };
 
+  // NEVER hook a print-mode / nested helper pi (the LLM last-resort of llm.mjs): its session_start
+  // would create stray questions in the parent's inbox.
+  const PRINT_MODE = process.argv.includes("--print") || process.argv.includes("-p") || process.env.PI_NOTIFY_NESTED === "1" || process.env.PI_NOTIFY_AUTO === "0";
+  if (PRINT_MODE) {
+    dbg(`[print/nested pi] extension loaded but all hooks disabled argv=${process.argv.slice(1).join(" ").slice(0, 120)}`);
+    return;
+  }
+
   pi.on("session_start", async (event, ctx) => {
     remember(ctx);
     cwd = cwd || ctx?.cwd || null;
@@ -211,6 +219,18 @@ export default function (pi) {
   pi.on("agent_start", async (_e, ctx) => {
     remember(ctx);
     run = { t0: Date.now(), toolCalls: 0, messages: [] };
+  });
+  // A direct human reply IN the session makes the pending card(s) stale: close them
+  // (they stop blocking notifications AND can no longer be answered by email).
+  // No fake reply is recorded. Extension-driven injections (source="extension") do NOT count.
+  pi.on("input", async (event, ctx) => {
+    remember(ctx);
+    if (!sid || event?.source === "extension") return;
+    void cli(["close", "--session", sid], { timeoutMs: 30_000 })
+      .then((r) => {
+        if (r?.closed) dbg(`${tag()} closed ${r.closed} open question(s) (direct human input, source=${event?.source || "?"})`);
+      })
+      .catch(() => {});
   });
   pi.on("tool_call", async (event, ctx) => {
     remember(ctx);
@@ -255,8 +275,17 @@ export default function (pi) {
       await cli(["claim", ...list.map((r) => r.id)], { timeoutMs: 30_000 }).catch(() => {});
       dbg(`${tag()} inject OK: ${list.map((r) => r.id).join(",")}`);
     };
+    let tickN = 0;
     const timer = setInterval(() => {
       tick().catch((e) => dbg(`${tag()} tick ERROR: ${String(e?.message || e).slice(0, 200)}`));
+      // reminder scan for THIS session's open cards (every 60s; per-card 30min gate is in the CLI)
+      if (++tickN % 6 === 0 && sid && cwd) {
+        cli(["remind", "--session", sid], { timeoutMs: 60_000 })
+          .then((r) => {
+            if (r?.sent?.length) dbg(`${tag()} reminder -> ${r.sent.map((s) => `#${s.question_id} ${s.reminder}${s.ok ? "ok" : "FAILED: " + s.error}`).join(" ")}`);
+          })
+          .catch((e) => dbg(`${tag()} remind ERROR: ${String(e?.message || e).slice(0, 200)}`));
+      }
     }, 10_000);
     timer.unref?.();
   }

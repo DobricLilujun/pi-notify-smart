@@ -6,14 +6,16 @@
 //   node cli.mjs channel '<json>'      channel test: {"channel":"sms|email|both","message":"..."}
 //   node cli.mjs serve                 standalone reply server (links used by emails/SMS)
 //   node cli.mjs pending                pending questions + unread replies
+//   node cli.mjs close <qid>|--session --project [--reason]   close card(s) without recording a reply
+//   node cli.mjs remind [--session SID] [--project P]         send due reminder emails (notify.reminder)
 //   node cli.mjs reply <qid> <text>     answer from the machine (same as the button)
 //   node cli.mjs answers                replies received
 //   node cli.mjs tunnel                 cloudflared tunnel (public URL for the reply link)
-import { runNotify, askHuman, ensureServer, pendingQuestions, unreplied, claimReplies } from "./lib/core.mjs";
+import { runNotify, askHuman, ensureServer, pendingQuestions, unreplied, claimReplies, runReminders } from "./lib/core.mjs";
 import { unrepliedFor, unrepliedUnowned } from "./lib/inbox.mjs";
 import { sendSms, sendEmail } from "./lib/notify.mjs";
 import { loadConfig } from "./lib/config.mjs";
-import { getQuestion, recordReply, questionLink, baseUrl, TUNNEL_PATH, PAUSE_PATH, isPaused } from "./lib/inbox.mjs";
+import { getQuestion, recordReply, questionLink, baseUrl, TUNNEL_PATH, PAUSE_PATH, isPaused, closeQuestion, closeOpenQuestions } from "./lib/inbox.mjs";
 import { pollEmailReplies } from "./lib/imap.mjs";
 import { resolveRoute, routeSummary, setProjectRoute, detectProjects, statusFor, setReceivers, muteLevel, removeReceiver, setSender, ensureAccount, listAccounts, parseFlags, ensureLevelsShape, describeSecret, setAuto, resolveAuto, autoTable, AUTO_MODE_NAMES } from "./lib/routes.mjs";
 import { CONFIG_PATH, loadState, saveState } from "./lib/config.mjs";
@@ -129,6 +131,21 @@ switch (mode) {
       void tick();
       setInterval(tick, pollSec * 1000);
       console.log(`IMAP poll every ${pollSec}s (mailbox: ${cfg.email.imap.user || cfg.email.imap.host})`);
+    }
+    // reminder scan for ALL open cards (covers sessions that closed in the meantime)
+    const REM = cfg.notify?.reminder || {};
+    if (REM.enabled !== false) {
+      const scan = async () => {
+        try {
+          const r = await runReminders({});
+          if (r.sent?.length) console.log(`[remind] ${r.sent.length} reminder(s):`, r.sent.map((s) => `#${s.question_id} ${s.reminder}${s.ok ? "" : " FAILED: " + s.error}`).join(" | "));
+        } catch (e) {
+          console.log("[remind] error:", e.message);
+        }
+      };
+      void scan();
+      setInterval(scan, 300_000);
+      console.log(`reminder scan every 5min (interval ${REM.intervalMin ?? 30}min, max ${REM.maxTotal ?? 5} emails/card)`);
     }
     console.log("Ctrl+C to quit");
     await new Promise(() => {});
@@ -278,6 +295,38 @@ switch (mode) {
   case "pending":
     show({ base: baseUrl(loadConfig()), pending: pendingQuestions().map((q) => ({ id: q.id, project: q.project, question: q.question, options: q.options, link: questionLink(q, baseUrl(loadConfig())), expires: new Date(q.expires).toISOString() })) });
     break;
+  case "close": {
+    // close cards WITHOUT recording a reply (used when the human answered directly in the session)
+    const flags = {};
+    const ids = [];
+    for (let i = 0; i < rest.length; i++) {
+      if (rest[i] === "--session") flags.session = rest[++i];
+      else if (rest[i] === "--project") flags.project = rest[++i];
+      else if (rest[i] === "--reason") flags.reason = rest[++i];
+      else if (/^q[a-z0-9]+$/i.test(rest[i])) ids.push(rest[i]);
+    }
+    if (ids.length) {
+      let n = 0;
+      for (const id of ids) if (closeQuestion(id, flags.reason || "closed")) n++;
+      show({ closed: n, ids });
+      break;
+    }
+    if (!flags.session && !flags.project) {
+      console.error("usage: cli.mjs close <qid...> | close --session SID [--project P] [--reason R]");
+      process.exit(1);
+    }
+    show({ closed: closeOpenQuestions({ sessionId: flags.session || null, project: flags.project || null, reason: flags.reason || "superseded (human replied directly in the session)" }) });
+    break;
+  }
+  case "remind": {
+    const flags = {};
+    for (let i = 0; i < rest.length; i++) {
+      if (rest[i] === "--session") flags.session = rest[++i];
+      else if (rest[i] === "--project") flags.project = rest[++i];
+    }
+    show(await runReminders({ sessionId: flags.session || null, project: flags.project || null }));
+    break;
+  }
   case "check-email":
     show(await pollEmailReplies(loadConfig()));
     break;
