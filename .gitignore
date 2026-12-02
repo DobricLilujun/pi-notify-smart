@@ -1,0 +1,12 @@
+node_modules/
+# secrets et donnees personnelles : JAMAIS publies
+config.json
+config.test.json
+secrets/
+inbox.json
+inbox.json.bak*
+inbox-archive.json
+state.json
+cards/
+*.log
+README.local.md

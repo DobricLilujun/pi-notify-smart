@@ -1,0 +1,41 @@
+{
+  "name": "pi-notify",
+  "version": "1.1.0",
+  "description": "Notification hors-ligne pour Pi : juge la fin de tache avec le modele de Pi, envoie une carte email repondable, écout les réponses (IMAP) et les réinjecte dans la bonne session. Réglages par niveau via /notify (session / projet / global).",
+  "main": "cli.mjs",
+  "bin": {
+    "pi-notify": "./cli.mjs"
+  },
+  "directories": {
+    "lib": "lib"
+  },
+  "scripts": {
+    "test": "node test/all.mjs",
+    "test:levels": "node test/levels.test.mjs",
+    "test:reply": "node test/reply.test.mjs",
+    "test:paths": "node test/paths.test.mjs"
+  },
+  "keywords": [
+    "pi-package",
+    "pi-extension",
+    "notification",
+    "email",
+    "imap",
+    "notify"
+  ],
+  "pi": {
+    "extensions": [
+      "./extensions/pi-notify-auto.mjs"
+    ],
+    "changelogPath": "./CHANGELOG.md"
+  },
+  "author": "lujun.li",
+  "license": "MIT",
+  "type": "module",
+  "dependencies": {
+    "@modelcontextprotocol/sdk": "^1.32.2",
+    "imapflow": "^2.12.2",
+    "mailparser": "^3.15.1",
+    "nodemailer": "^10.6.2"
+  }
+}
