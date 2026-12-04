@@ -6,6 +6,8 @@ process.env.PI_NOTIFY_SECRETS_DIR = "/tmp/pn-setup/secrets";
 process.env.PI_NOTIFY_INBOX = "/tmp/pn-setup/inbox.json";
 process.env.PI_NOTIFY_STATE = "/tmp/pn-setup/state.json";
 delete process.env.PI_NOTIFY_PAUSE;
+// this suite answers the wizard itself: an exported PI_NOTIFY_SETUP_QUIET would skip its questions
+delete process.env.PI_NOTIFY_SETUP_QUIET;
 
 import fs from "node:fs";
 import path from "node:path";

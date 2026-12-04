@@ -43,6 +43,10 @@ Every suite starts its own sandbox through environment variables, so `~/pi-notif
 node docker/e2e/run.mjs            # reuses the containers
 node docker/e2e/run.mjs --fresh    # rebuild from scratch (recommended before a release)
 node docker/e2e/run.mjs --no-browser
+
+Layer 1 is run with `npm test` (which is `node test/all.mjs`): every suite sets its own /tmp sandbox, so
+never point PI_NOTIFY_* at a real store, and never export PI_NOTIFY_SETUP_QUIET while testing — that
+variable makes the setup wizard skip its questions and the setup suite then fails for the wrong reason.
 ```
 
 What it builds (`docker/e2e/compose.yml`):
