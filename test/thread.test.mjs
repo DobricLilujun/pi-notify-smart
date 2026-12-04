@@ -29,6 +29,7 @@ fs.writeFileSync(process.env.PI_NOTIFY_STATE, "{}");
 
 const { newQuestion, recordReply, getQuestion, repliesFor, openThreads, threadOpen, closeQuestion, findOpenQuestion, pendingQuestions, updateQuestion } = await import("../lib/inbox.mjs");
 const { isThreadClose } = await import("../lib/imap.mjs");
+const { resolveReminder } = await import("../lib/routes.mjs");
 const { loadConfig } = await import("../lib/config.mjs");
 const { startServer } = await import("../lib/webserver.mjs");
 
@@ -125,6 +126,27 @@ const afterClose = await get(`/q/${q3.id}?t=${q3.token}`);
 ok(!/name="msg"/.test(afterClose.body) && /(Thread|Card) closed/.test(afterClose.body), "closed: no form any more", `hasForm=${/name="msg"/.test(afterClose.body)} closedShown=${/Card closed/.test(afterClose.body)}`);
 const refusedWeb = await post(`/a/${q3.id}`, { t: q3.token, msg: "too late" });
 ok(/question closed/.test(refusedWeb.body), "web refuses a reply to a closed card", refusedWeb.body.slice(0, 160));
+
+console.log("\n== web: the settings page sets the reminder policy of a level ==");
+const postFollow = async (p, form) => {
+  const r = await fetch(`http://127.0.0.1:${PORT}${p}`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(form).toString() });
+  return { status: r.status, body: await r.text() };
+};
+const setp = await get("/settings");
+ok(setp.status === 200 && /Reminders of an unanswered card/.test(setp.body), "the settings page offers reminder fields", setp.body.slice(0, 120));
+ok(/<th>reminders<\/th>/.test(setp.body), "the level tables show a reminders column");
+const rsetRaw = await fetch(`http://127.0.0.1:${PORT}/settings`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams({ action: "reminder_set", level: "global", rem_max: "1", rem_every: "10" }).toString(), redirect: "manual" });
+  const rset = await postFollow("/settings", { action: "reminder_set", level: "global", rem_max: "1", rem_every: "10" });
+ok(/reminders of global: 1 every 10 min/.test(rset.body), "POST reminder_set writes the global policy", rset.body.slice(-300));
+const cfgAfter = loadConfig();
+ok(resolveReminder(cfgAfter, null, null).reminders === 1 && resolveReminder(cfgAfter, null, null).intervalMin === 10, "stored as maxTotal 2 x 10 min", JSON.stringify(cfgAfter.email?.global?.reminder));
+ok(/🔁 1 × 10 min/.test((await get("/settings")).body), "the reminders column shows the global policy");
+const roff = await postFollow("/settings", { action: "reminder_off", level: "global" });
+ok(/reminders of global: off/.test(roff.body), "POST reminder_off disables the reminders", roff.body.slice(-200));
+const runset = await postFollow("/settings", { action: "reminder_set", level: "global", rem_max: "999" });
+ok(/reminders must be/.test(runset.body), "an absurd count is refused by the form too", runset.body.slice(-200));
+await postFollow("/settings", { action: "reminder_unset", level: "global" });
+ok(!loadConfig().email?.global?.reminder, "POST reminder_unset removes the override again");
 
 console.log("\n== CLI: thread list / show / close ==");
 const { execFileSync } = await import("node:child_process");

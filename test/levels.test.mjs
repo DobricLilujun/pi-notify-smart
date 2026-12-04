@@ -257,5 +257,52 @@ console.log("\n== extension /notify auto command ==");
   cli(["prefs", "unset", "--level", "project", "--key", PROJ]);
 }
 
+console.log("\n== reminder policy per level (prefs reminder) ==");
+{
+  // a real session rule carries its project, so an unset session policy falls back to the PROJECT policy
+  cli(["prefs", "set", "--level", "session", "--key", SID, "--to", "alice@example.com", "--project", PROJ, "--cwd", "/x/" + PROJ]);
+  cli(["prefs", "reminder", "--level", "project", "--key", PROJ, "--max", "0"]); // project: never remind
+  const g0 = cli(["prefs", "reminder", "--project", "nothing-at-all"]);
+  ok(g0.ok && g0.reminder.source === "default" && g0.reminder.reminders === g0.reminder.maxTotal - 1, "prefs reminder with no argument shows the default policy", JSON.stringify(g0.reminder));
+  const g1 = cli(["prefs", "reminder", "--level", "global", "--max", "2", "--every", "20"]);
+  ok(g1.ok && g1.reminder.reminders === 2 && g1.reminder.intervalMin === 20 && g1.reminder.source === "global", "prefs reminder --level global --max 2 --every 20", JSON.stringify(g1.reminder));
+  ok(g1.reminder.maxTotal === 3, "maxTotal stores the first email + the reminders", JSON.stringify(g1.reminder));
+  const p1 = cli(["prefs", "reminder", "--level", "project", "--key", PROJ, "--max", "0"]);
+  ok(p1.ok && p1.reminder.reminders === 0, "--max 0 = never remind", JSON.stringify(p1.reminder));
+  const s1r = cli(["prefs", "reminder", "--level", "session", "--key", SID, "--max", "7", "--every", "5"]);
+  ok(s1r.ok && s1r.reminder.reminders === 7 && s1r.reminder.source === "session", "the session policy wins over project and global", JSON.stringify(s1r.reminder));
+  const stR = cli(["prefs", "status", "--session", SID, "--project", PROJ]).status;
+  ok(stR.reminder?.reminders === 7 && stR.reminder?.source === "session", "prefs status reports the effective reminder policy", JSON.stringify(stR.reminder));
+  const unsetR = cli(["prefs", "reminder", "--level", "session", "--key", SID, "--unset"]);
+  ok(unsetR.ok && unsetR.reminder.source === "project" && unsetR.reminder.reminders === 0, "--unset falls back to the project policy", JSON.stringify(unsetR.reminder));
+  const badR = cli(["prefs", "reminder", "--level", "global", "--max", "999"]);
+  ok(badR.ok === false, "an absurd reminder count is refused", JSON.stringify(badR).slice(0, 160));
+  const badR2 = cli(["prefs", "reminder", "--level", "global", "--every", "0"]);
+  ok(badR2.ok === false, "an interval under 1 minute is refused", JSON.stringify(badR2).slice(0, 160));
+  const offR = cli(["prefs", "reminder", "--level", "global", "--off"]);
+  ok(offR.ok && offR.reminder.enabled === false, "--off = no reminder email at that level", JSON.stringify(offR.reminder));
+  cli(["prefs", "reminder", "--level", "global", "--unset"]);
+  cli(["prefs", "reminder", "--level", "project", "--key", PROJ, "--unset"]);
+}
+
+console.log("\n== /pi-notify-smart reminder (slash) ==");
+{
+  out = await run("/pi-notify-smart reminder 3");
+  ok(out.some((x) => /reminders \[session\] -> 3 reminder\(s\), every \d+ min/.test(x.m)), "/pi-notify-smart reminder 3 = this session", JSON.stringify(out));
+  ok((rawCfg().email.sessions[SID]?.reminder?.maxTotal ?? 0) === 4, "stored at the session level as maxTotal = 1 + 3", JSON.stringify(rawCfg().email.sessions[SID]?.reminder));
+  out = await run("/pi-notify-smart reminder global 1 every 15");
+  ok(out.some((x) => /reminders \[global\] -> 1 reminder\(s\), every 15 min/.test(x.m)), "/pi-notify-smart reminder global 1 every 15", JSON.stringify(out));
+  ok((rawCfg().email.global?.reminder?.maxTotal ?? 0) === 2 && rawCfg().email.global.reminder.intervalMin === 15, "the level word writes the global level", JSON.stringify(rawCfg().email.global?.reminder));
+  out = await run("/pi-notify-smart reminder off");
+  ok(out.some((x) => /reminders \[session\] -> no reminder/.test(x.m)), "/pi-notify-smart reminder off mutes the reminders", JSON.stringify(out));
+  out = await run("/pi-notify-smart reminder default");
+  ok(out.some((x) => /reminders \[session\]/.test(x.m)) && rawCfg().email.sessions[SID]?.reminder === undefined, "reminder default unsets the session override", JSON.stringify(rawCfg().email.sessions[SID]));
+  out = await run("/pi-notify-smart status");
+  ok(out.some((x) => /^reminders: /m.test(x.m)), "/pi-notify-smart status prints the reminder policy", (out[0]?.m || "").slice(0, 240));
+  ok(cmds[CMD].getArgumentCompletions("reminder ")?.some((c) => /global/.test(c.value)), "completion offers the level after 'reminder'", JSON.stringify(cmds[CMD].getArgumentCompletions("reminder ")));
+  cli(["prefs", "reminder", "--level", "global", "--unset"]);
+  cli(["prefs", "reminder", "--level", "session", "--key", SID, "--unset"]);
+}
+
 console.log(`\n== ${pass} ok / ${fail} FAIL (sandbox ${SANDBOX}) ==`);
 process.exit(fail ? 1 : 0);

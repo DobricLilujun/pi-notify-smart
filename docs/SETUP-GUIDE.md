@@ -125,8 +125,28 @@ A card is a **thread**:
 3. the thread stays open for 2 h (refreshed by each reply) and can be closed by the web **Close**
    button, by replying `#close` / `#stop` / `#end`, or with `pi-notify-smart thread close`.
 
-While a card is unanswered, a reminder goes out every 30 min (max 5), and every reminder carries the
-close control. Answered threads are never treated as unanswered.
+While a card is unanswered it is reminded every 30 min, **4 reminders at most** by default, and every
+reminder carries the close control. Answered threads are never treated as unanswered.
+
+### How hard may it nag? (`reminder`)
+
+The reminder policy is a level setting like everything else — set the default globally, override it for
+one project or session:
+
+```
+/pi-notify-smart reminder 3                  # 3 reminder emails, then silence (this session)
+/pi-notify-smart reminder 5 every 20         # … and an interval of 20 minutes
+/pi-notify-smart reminder 0                  # never remind: the first email is the last one
+/pi-notify-smart reminder off                # reminders off for this level
+/pi-notify-smart reminder default            # remove the override, inherit again
+/pi-notify-smart reminder global 1           # the default for all of Pi
+/pi-notify-smart reminder                    # show what applies here and where it comes from
+```
+
+Same thing from the CLI (`pi-notify-smart prefs reminder --level global --max 2 --every 20`) and from the
+settings page, where each level form has a **Set reminders** field and the tables show a `reminders`
+column (`🔁 2 × 20 min`, `🚫 none`, or `inherit`). Writing a number at a level turns the reminders on
+for that level; `0` (or `off`) turns them off.
 
 ## 7. Keeping it running
 

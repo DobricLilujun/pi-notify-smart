@@ -41,7 +41,7 @@ Everything about mailboxes, app passwords and where secrets live: **[docs/SETUP-
 
 | piece | role |
 |---|---|
-| `cli.mjs` (bin `pi-notify-smart`) | one driver for everything: `notify`, `pending`, `replies`, `thread`, `prefs`, `auto`, `remind`, `timeline`, `serve` |
+| `cli.mjs` (bin `pi-notify-smart`) | one driver for everything: `notify`, `pending`, `replies`, `thread`, `prefs`, `auto`, `reminder`, `remind`, `timeline`, `serve` |
 | `server.mjs` | the MCP server: `psmart_notify`, `psmart_ask`, `psmart_pending`, `psmart_get_reply`, `psmart_check_email`, `psmart_judge_only`, `psmart_channel_test` |
 | `extensions/pi-notify-auto.mjs` | the `/pi-notify-smart` command, the end-of-turn auto notification, reply injection |
 | `extensions/pi-notify-timeline.mjs` | records each turn live, marks forks, feeds the timeline |
@@ -98,7 +98,9 @@ does not let a new address answer an older card.
 * replies **#2, #3, …** append requirements to the *same* task (max 20, then the card closes);
 * the thread lives 2 h (`web.ttlMinutes`), refreshed by every reply;
 * close it with the **Close** button, by replying `#close` / `#stop` / `#end`, or `pi-notify-smart thread close`;
-* an unanswered card is reminded every 30 min (max 5 emails) — every reminder carries the close control,
+* an unanswered card is reminded every 30 min, 4 reminders at most by default — and that number is
+  yours per level: `/pi-notify-smart reminder 3` (or `reminder 0` to never remind, `reminder 5 every 20`
+  to change the interval). Every reminder carries the close control,
   and an answered thread is never treated as unanswered.
 
 ```bash

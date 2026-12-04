@@ -8,6 +8,7 @@
 //   node cli.mjs pending                pending questions + unread replies
 //   node cli.mjs close <qid>|--session --project [--reason]   close card(s) without recording a reply
 //   node cli.mjs remind [--session SID] [--project P]         send due reminder emails (notify.reminder)
+//   node cli.mjs prefs reminder [--max N] [--every M] [--on|--off|--unset] [--level …]   reminders per level
 //   node cli.mjs thread list|show <qid>|close [--session SID] [--project P]   cards are threads: reply #2+ = append
 //   node cli.mjs timeline status|index [--summarize] [--limit N]|show <sessionId>|turn <json>   session timeline
 //   node cli.mjs reply <qid> <text>     answer from the machine (same as the button)
@@ -19,7 +20,7 @@ import { sendSms, sendEmail } from "./lib/notify.mjs";
 import { loadConfig } from "./lib/config.mjs";
 import { getQuestion, recordReply, questionLink, baseUrl, TUNNEL_PATH, PAUSE_PATH, isPaused, closeQuestion, closeOpenQuestions, openThreads, repliesFor, threadOpen, pendingQuestions as inboxPending } from "./lib/inbox.mjs";
 import { pollEmailReplies } from "./lib/imap.mjs";
-import { resolveRoute, routeSummary, setProjectRoute, detectProjects, statusFor, setReceivers, muteLevel, removeReceiver, setSender, ensureAccount, listAccounts, parseFlags, ensureLevelsShape, describeSecret, setAuto, resolveAuto, autoTable, AUTO_MODE_NAMES, watchedMailboxes } from "./lib/routes.mjs";
+import { resolveRoute, routeSummary, setProjectRoute, detectProjects, statusFor, setReceivers, muteLevel, removeReceiver, setSender, ensureAccount, listAccounts, parseFlags, ensureLevelsShape, describeSecret, setAuto, resolveAuto, autoTable, AUTO_MODE_NAMES, watchedMailboxes, setReminder, resolveReminder, REMINDER_LIMITS } from "./lib/routes.mjs";
 import { CONFIG_PATH, loadState, saveState } from "./lib/config.mjs";
 import fs from "node:fs";
 import * as require_routes from "./lib/routes.mjs";
@@ -157,7 +158,7 @@ switch (mode) {
       };
       void scan();
       setInterval(scan, 300_000);
-      console.log(`reminder scan every 5min (interval ${REM.intervalMin ?? 30}min, max ${REM.maxTotal ?? 5} emails/card)`);
+      console.log(`reminder scan every 5min (default every ${REM.intervalMin ?? 30}min, ${Math.max(0, (REM.maxTotal ?? 5) - 1)} reminders/card; per level: prefs reminder --level … --max N)`);
     }
     console.log("Ctrl+C to quit");
     await new Promise(() => {});
@@ -294,6 +295,35 @@ switch (mode) {
       }
       const value = f["min-sec"] ? { minSec: Number(f["min-sec"]), minTools: Number(f["min-tools"] || 0) } : mode;
       show(setAuto(CONFIG_PATH, level, key, value));
+      break;
+    }
+    if (sub === "reminder" || sub === "reminders") {
+      // how many reminder emails an unanswered card may generate, per level (session > project > global)
+      const cfgR = loadConfig();
+      const pos = (f._ || []).map((x) => String(x).toLowerCase());
+      const num = pos.filter((x) => /^\d+$/.test(x)).map(Number);
+      const wantsGet = !pos.length && f.max === undefined && f.every === undefined && !f.on && !f.off && !f.unset;
+      if (wantsGet || pos[0] === "get" || pos[0] === "status") {
+        show({
+          ok: true,
+          reminder: resolveReminder(cfgR, level === "project" ? key : f.project || null, level === "session" ? key : f.session || null),
+          limits: REMINDER_LIMITS,
+          note: "prefs reminder [--level session|project|global] [--key K] [--max N] [--every M] [--on|--off|--unset]   max = number of REMINDER emails after the first one (0 = never remind)",
+        });
+        break;
+      }
+      if (f.unset || pos.includes("unset") || pos.includes("default")) {
+        show(setReminder(CONFIG_PATH, level, key, null));
+        break;
+      }
+      const patch = {};
+      if (f.off || pos.includes("off") || pos.includes("never")) patch.enabled = false;
+      if (f.on || pos.includes("on")) patch.enabled = true;
+      const maxRaw = f.max !== undefined ? f.max : (num.length ? num[0] : undefined);
+      const everyRaw = f.every !== undefined ? f.every : (num.length > 1 ? num[1] : undefined);
+      if (maxRaw !== undefined) patch.reminders = Number(maxRaw);
+      if (everyRaw !== undefined) patch.intervalMin = Number(everyRaw);
+      show(setReminder(CONFIG_PATH, level, key, patch));
       break;
     }
     if (sub === "test") {

@@ -104,6 +104,31 @@ const s3 = afterOk.sent.find((s) => s.question_id === qR);
 t(s3 && s3.reminder === 3, "R: lowering the counter resumes reminders at the next number (3/5)", JSON.stringify(s3));
 t(rem.intervalMin === 30 && rem.maxTotal === 5, "R: defaults 30min x 5 exposed");
 
+// R2: the reminder policy can be set per level (session > project > global > notify.reminder)
+const { setReminder, resolveReminder } = await import("../lib/routes.mjs");
+setReminder(CFG_PATH, "global", null, { reminders: 4, intervalMin: 30 });
+t(resolveReminder(JSON.parse(fs.readFileSync(CFG_PATH, "utf8")), "demo", SID).reminders === 4, "R2: global policy is readable (4 reminders)");
+setReminder(CFG_PATH, "project", "demo", { reminders: 1, intervalMin: 10 });
+setReminder(CFG_PATH, "session", SID, { reminders: 0 });
+const pr = resolveReminder(JSON.parse(fs.readFileSync(CFG_PATH, "utf8")), "demo", SID);
+t(pr.reminders === 0 && pr.source === "session", "R2: the session policy wins over project and global", JSON.stringify(pr));
+updateQuestion(qR, { emailsSent: 1, lastMailAt: Date.now() - 4 * 3600_000 });
+rem = await runReminders({ sessionId: SID });
+t(rem.sent.every((s) => s.question_id !== qR), "R2: reminders 0 at the session level sends no reminder at all");
+setReminder(CFG_PATH, "session", SID, null); // unset -> the project policy (1 reminder) applies
+const pr2 = resolveReminder(JSON.parse(fs.readFileSync(CFG_PATH, "utf8")), "demo", SID);
+t(pr2.reminders === 1 && pr2.intervalMin === 10 && pr2.source === "project", "R2: unsetting falls back to the project policy", JSON.stringify(pr2));
+rem = await runReminders({ sessionId: SID });
+const s4 = rem.sent.find((s) => s.question_id === qR);
+t(s4 && s4.reminder === 2, "R2: the project policy allows exactly one reminder (email 2 of 2)", JSON.stringify(s4));
+updateQuestion(qR, { emailsSent: 2 }); // pretend it went out: a failed SMTP attempt does not count
+rem = await runReminders({ sessionId: SID });
+t(rem.sent.every((s) => s.question_id !== qR), "R2: after that single reminder the project cap is reached");
+const bad = setReminder(CFG_PATH, "global", null, { reminders: 999 });
+t(!bad.ok && /0..50/.test(bad.error || ""), "R2: an absurd reminder count is refused", JSON.stringify(bad));
+const bad2 = setReminder(CFG_PATH, "global", null, { intervalMin: 0 });
+t(!bad2.ok && /minutes/.test(bad2.error || ""), "R2: an interval below 1 minute is refused", JSON.stringify(bad2));
+
 fs.rmSync(SB, { recursive: true, force: true });
 console.log(`\n== ${ok} ok / ${fail} FAIL ==`);
 process.exit(fail ? 1 : 0);

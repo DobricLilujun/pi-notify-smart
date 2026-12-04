@@ -148,6 +148,7 @@ const HELP = [
   "/pi-notify-smart project <emails>      the whole project   (/pi-notify-smart project stop)",
   "/pi-notify-smart global <emails>       all of Pi           (/pi-notify-smart global stop)",
   "/pi-notify-smart auto light|medium|heavy|off   intensity of automatic notifications (aliases: light, medium, heavy, off)",
+  "/pi-notify-smart reminder <n> [every <min>] [off|on|default]   reminders of an unanswered card (0 = never; add global|project|session for that level)",
   "/pi-notify-smart thread                open card(s) of this session + their replies (a card is a THREAD)",
   "/pi-notify-smart close [<qid>]         close the card(s): stops the reminder emails",
   "/pi-notify-smart set-sender <email> [--session|--project|--global] [--account name]  sender + mailbox rights",
@@ -193,6 +194,9 @@ export default function (pi) {
       ? "medium (default)"
       : `${a.mode} (min ${a.minSec}s / ${a.minTools} tool_calls, rule taken at level ${a.source})`;
 
+  const reminderText = (p) =>
+    !p ? "?" : !p.enabled || p.reminders <= 0 ? `off (source ${p.source})` : `${p.reminders} reminder(s) every ${p.intervalMin} min (rule from ${p.source})`;
+
   const statusText = (s) => {
     if (!s) return "pi-notify-smart: state unavailable";
     const who = s.notify && s.receivers?.length ? s.receivers.join(", ") : "nobody";
@@ -203,6 +207,7 @@ export default function (pi) {
       `reply listening: ${s.reply_mailbox || "disabled"}${s.reply_mailbox && !s.reply_mailbox_watched ? " NOT WATCHED!" : ""}`,
       `levels: ${lv}`,
       `intensity: ${autoText(s?.auto)}`,
+      `reminders: ${reminderText(s?.reminder)}`,
       s.hint ? `hint: ${s.hint}` : "",
     ]
       .filter(Boolean)
@@ -398,11 +403,11 @@ export default function (pi) {
   const CMD_DEF = {
     description: "Notifications: setup (global default) | <email> | add | remove | status | thread | close | stop | auto <mode> | set-sender | test — session level unless global|project|session is given",
     getArgumentCompletions: (prefix) => {
-      const words = ["setup", "status", "thread", "close", "stop", "unset", "add", "remove", "add-receiver", "remove-receiver", "project", "global", "session", "auto", "light", "medium", "heavy", "off", "set-sender", "accounts", "test", "help"];
+      const words = ["setup", "status", "thread", "close", "stop", "unset", "add", "remove", "add-receiver", "remove-receiver", "project", "global", "session", "auto", "light", "medium", "heavy", "off", "reminder", "set-sender", "accounts", "test", "help"];
       const p = String(prefix || "");
       const parts = p.split(/\s+/);
       // second word of a receiver command: the level
-      if (parts.length === 2 && ["add", "remove", "add-receiver", "remove-receiver", "stop", "unset", "auto"].includes(parts[0].toLowerCase())) {
+      if (parts.length === 2 && ["add", "remove", "add-receiver", "remove-receiver", "stop", "unset", "auto", "reminder"].includes(parts[0].toLowerCase())) {
         const lvl = ["global", "project", "session"].filter((w) => w.startsWith(parts[1] || ""));
         return lvl.length ? lvl.map((v) => ({ value: `${parts[0]} ${v}`, label: `${parts[0]} ${v}` })) : null;
       }
@@ -574,6 +579,41 @@ light: long turns only | medium: default | heavy: every completed turn | off: ne
         }
         return;
       }
+      if (first === "reminder" || first === "reminders" || first === "remind") {
+        // how many reminder emails an unanswered card may send: session > project > global > default
+        const rest = tokens.slice(1);
+        const word = String(rest[0] || "").toLowerCase();
+        let named = null;
+        if (["global", "project", "session"].includes(word)) {
+          named = word;
+          rest.shift();
+        }
+        const level = named || levelFromFlags(f, first);
+        const key = level === "session" ? sid : level === "project" ? (typeof f.project === "string" ? f.project : projectId()) : null;
+        const low = rest.map((x) => String(x).toLowerCase());
+        const nums = rest.filter((x) => /^\d+$/.test(x)).map(Number);
+        const args = ["prefs", "reminder", "--level", level, ...(key ? ["--key", key] : [])];
+        if (low.includes("off") || low.includes("never")) args.push("--off");
+        if (low.includes("on")) args.push("--on");
+        if (low.includes("unset") || low.includes("default")) args.push("--unset");
+        if (nums.length) args.push("--max", String(nums[0]));
+        const ev = low.indexOf("every");
+        if (ev >= 0 && /^\d+$/.test(rest[ev + 1] || "")) args.push("--every", String(rest[ev + 1]));
+        if (f.every !== undefined) args.push("--every", String(f.every));
+        const r = await cli(args);
+        if (!r.ok) {
+          say(`pi-notify-smart: ${r.error}`, "error");
+          return;
+        }
+        const P = r.reminder || {};
+        const how = P.enabled && P.reminders > 0 ? `${P.reminders} reminder(s), every ${P.intervalMin} min` : "no reminder (0 or off)";
+        say(
+          `reminders [${level}] -> ${how}${P.source ? ` (rule: ${P.source})` : ""}${nums.length || low.length ? "" : "\nset it with: /pi-notify-smart reminder 3   ·   reminder 5 every 20   ·   reminder off   ·   reminder default   ·   reminder global 2"}`,
+          "info",
+        );
+        return;
+      }
+
       if (first === "help") {
         say(HELP.join("\n"), "info");
         return;

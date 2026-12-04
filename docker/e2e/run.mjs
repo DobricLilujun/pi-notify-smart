@@ -251,6 +251,27 @@ await check("a closed card refuses further replies", () => {
   return r.error;
 });
 
+await check("reminder <n> caps the nagging of that level", async () => {
+  const set = JSON.parse(dx("node /opt/pns/cli.mjs prefs reminder --level global --max 1 --every 1"));
+  if (!set.ok || set.reminder.reminders !== 1 || set.reminder.intervalMin !== 1) throw new Error(JSON.stringify(set).slice(0, 200));
+  const st = JSON.parse(dx("node /opt/pns/cli.mjs prefs status --project e2e-cap --session e2e-cap")).status;
+  if (st.reminder?.reminders !== 1 || st.reminder?.source !== "global") throw new Error(`status reminder = ${JSON.stringify(st.reminder)}`);
+  const capRaw = JSON.parse(dx(`node /opt/pns/cli.mjs notify '${JSON.stringify({ project: "e2e-cap", session_id: "e2e-cap", task_goal: "E2E: reminder cap", result: "Needs an answer before the next step.", status: "needs_decision", force: true })}'`));
+  const capQid = capRaw.question_id || capRaw.reply?.question_id;
+  const back = (min) => dx(`cd /opt/pns && node --input-type=module -e 'import { updateQuestion } from "./lib/inbox.mjs"; updateQuestion(${JSON.stringify(capQid)}, { lastMailAt: Date.now() - ${min} * 60000 }); console.log("backdated")'`);
+  back(5);
+  const r1 = JSON.parse(dx("node /opt/pns/cli.mjs remind --session e2e-cap --project e2e-cap"));
+  if (!(r1.sent || []).some((x) => x.question_id === capQid)) throw new Error(`the allowed reminder was not sent: ${JSON.stringify(r1)}`);
+  back(5);
+  const r2 = JSON.parse(dx("node /opt/pns/cli.mjs remind --session e2e-cap --project e2e-cap"));
+  if ((r2.sent || []).some((x) => x.question_id === capQid)) throw new Error("a second reminder went out despite the cap of 1");
+  const mails = (await probe(HUMAN_MAIL, `#pn:${capQid}`)).length;
+  dx("node /opt/pns/cli.mjs prefs reminder --level global --unset");
+  dx("node /opt/pns/cli.mjs thread close --session e2e-cap --project e2e-cap");
+  if (mails !== 2) throw new Error(`expected 1 card + 1 reminder in the mailbox, saw ${mails}`);
+  return `2 emails only (card + the single allowed reminder), then silence`;
+});
+
 // ---------- 5. intensity tiers ----------
 console.log("\n-- requirement: notification intensity per level --");
 await check("light = only long turns (a short turn is skipped)", () => {

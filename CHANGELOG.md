@@ -12,6 +12,15 @@
   session remains session-scoped unless a level (`global` / `project` / `session`) is named.
 - **`pi-notify-smart prefs add|remove --level global|project|session`** documented in README and
   `docs/SETUP-GUIDE.md` with the "configure once globally, then add/remove receivers" model.
+- **`reminder`: the nagging policy becomes a setting**, per level like everything else:
+  `/pi-notify-smart reminder <n> [every <min>] [off|on|default] [global|project|session]`,
+  `pi-notify-smart prefs reminder --level global --max 2 --every 20`, and a **Set reminders** field plus a
+  `reminders` column on the settings page. `0` = never remind; writing a number at a level turns them on
+  for that level. Resolution: session > project > global > `notify.reminder`. `prefs status` and
+  `/pi-notify-smart status` print the effective policy and where it comes from.
+- **Fix `thread close <qid>`**: a bare card id was swallowed by the `thread show` branch and closed
+  nothing, so the reminder emails kept going for a card nobody would answer. `thread close` with neither
+  an id nor `--session`/`--project` now says so instead of staying silent.
 
 ## 1.3.0 - 2026-12-04
 
