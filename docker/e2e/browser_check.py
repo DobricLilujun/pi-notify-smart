@@ -150,6 +150,17 @@ with sync_playwright() as p:
     ok_status = wait_body("intensity:", 16) and wait_body("levels:", 6)
     res("status reports sender + receivers + intensity", ok_status, pg.inner_text("body")[-200:].replace("\n", " "))
 
+    print("== browser: /pi-notify-smart reminder (how hard it may nag, from the slash command) ==")
+    send("/pi-notify-smart reminder 2 every 15", 5.0)
+    ok_rem = wait_body("reminders [session] -> 2 reminder(s), every 15 min", 16)
+    res("reminder <n> every <min> is settable inside the session", ok_rem, pg.inner_text("body")[-160:].replace("\n", " "))
+    send("/pi-notify-smart status", 4.0)
+    ok_rem2 = wait_body("reminders:", 14) and wait_body("2 reminder(s) every 15 min", 8)
+    res("status shows the effective reminder policy + its level", ok_rem2, pg.inner_text("body")[-160:].replace("\n", " "))
+    send("/pi-notify-smart reminder default", 4.0)
+    ok_rem3 = wait_body("reminders [session]", 14)
+    res("reminder default inherits the level above again", ok_rem3, pg.inner_text("body")[-160:].replace("\n", " "))
+
     print("== browser: /pi-notify-smart test really sends a card ==")
     before = {u for u, _, _ in imap_messages()}
     send("/pi-notify-smart test", 15.0)
