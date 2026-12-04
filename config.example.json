@@ -36,7 +36,8 @@
       "secure": true,
       "user": "agent@example.com",
       "mailbox": "INBOX",
-      "passRef": "file:/home/YOU/pi-notify/secrets/global.imap.txt"
+      "passRef": "file:/home/YOU/pi-notify/secrets/global.imap.txt",
+      "insecureTls": false
     },
     "policy": "all",
     "showWebButtons": true,
@@ -72,7 +73,7 @@
     "port": 8790,
     "baseUrl": "http://YOUR-LAN-IP:8790",
     "adminToken": "",
-    "ttlMinutes": 240,
+    "ttlMinutes": 120,
     "enabled": true
   },
   "notify": {
@@ -83,6 +84,25 @@
       "enabled": true,
       "intervalMin": 30,
       "maxTotal": 5
+    },
+    "thread": {
+      "enabled": true,
+      "maxAppends": 20,
+      "closeKeywords": [
+        "#close",
+        "#stop",
+        "#end",
+        "close",
+        "terminer"
+      ],
+      "resendOnAppend": false
     }
+  },
+  "timeline": {
+    "enabled": true,
+    "summarize": true,
+    "maxSessionFileMb": 24,
+    "retentionDays": 0,
+    "liveTurns": true
   }
 }

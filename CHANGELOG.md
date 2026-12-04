@@ -1,4 +1,36 @@
-# Changelog pi-notify
+# Changelog pi-notify-smart
+
+## 1.3.0 - 2026-12-04
+
+- **Rename**: the package, the slash command, the bin, the MCP server and its tools are now
+  `pi-notify-smart` / `psmart_*`. `/notify` stays as a **deprecated alias** for one release
+  (`PI_NOTIFY_ALIAS=0` removes it). Environment variables keep the `PI_NOTIFY_*` names.
+- **A card is a thread**: reply #1 answers, replies #2+ **append** requirements to the same task
+  ("extend, do not restart"). Thread stays open `web.ttlMinutes` (now 120, refreshed by each reply),
+  closes on `#close` / `#stop` / `#end`, on the web **Close** button, or with
+  `pi-notify-smart thread close`. `thread list | show | close` on the CLI. maxAppends guard (20).
+- **Reminders**: answered threads are never treated as unanswered; every reminder shows the reply
+  count and carries a way to close the card.
+- **`/pi-notify-smart setup`**: three-question guided setup (sending mailbox, SMTP/IMAP app password,
+  receivers), same store as the settings page and the CLI. `--pass-file` for UIs without dialogs.
+- **Timeline** (`/timeline`, `pi-notify-smart timeline …`, `extensions/pi-notify-timeline.mjs`): every
+  Pi session indexed as turn cards (ask, tools, files, duration, tokens, branch lanes) with the
+  notification cards attached; summaries written by Pi's own model and cached by content hash.
+- **Fix `serve` + IMAP**: the reply poll follows the ROUTING (any level/account declaring a mailbox
+  enables it). Previously only the legacy `email.imap.enabled` flag started it, so a mailbox configured
+  through `set-sender`/`setup` was never polled and human replies never arrived.
+- **Fix IMAP reliability**: candidates come from `ALL` + local filtering instead of a `SUBJECT` search
+  (some servers never match `Re: … #pn:xyz`); the first poll no longer discards replies that arrived
+  before it; unrelated mail is no longer marked `\Seen`.
+- **Fix delivery switch**: saving an account with real SMTP rights sets `email.enabled`.
+- **New**: `pi-notify-smart mcp` (MCP over stdio through the package bin), `--insecure-tls` for
+  self-signed LAN/test servers, email subjects `[pi-notify-smart]`.
+- **Testing**: 8 offline suites (212 assertions) + a Docker laboratory that runs a real SMTP+IMAP
+  server, an isolated Pi + pi-web and 30 end-to-end checks, plus 10 Playwright checks driving pi-web
+  as a human does (`docker/e2e/`, `docs/TESTING.md`).
+- Docs: short README quickstart, `docs/SETUP-GUIDE.md` (mailboxes, app passwords, secret refs),
+  `docs/TESTING.md` (the requirement -> check map), synthetic screenshots in `docs/img/`.
+
 
 ## 1.2.0 - 2026-12-02
 

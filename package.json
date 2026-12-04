@@ -37,7 +37,8 @@
       "./extensions/pi-notify-auto.mjs",
       "./extensions/pi-notify-timeline.mjs"
     ],
-    "changelogPath": "./CHANGELOG.md"
+    "changelogPath": "./CHANGELOG.md",
+    "image": "./docs/img/card-thread.png"
   },
   "author": "lujun.li",
   "license": "MIT",

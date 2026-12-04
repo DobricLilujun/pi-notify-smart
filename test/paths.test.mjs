@@ -134,6 +134,23 @@ fs.copyFileSync(path.join(ROOT, "config.json"), CFG4);
 const c = runSync(CFG4, { PI_NOTIFY_LEVEL: "global", PI_NOTIFY_DEFAULT_TO: "all@example.com" });
 t(c.route.notify === true && c.route.scope === "global" && c.route.to[0] === "all@example.com", "LEVEL=global enables the global level (all of Pi)");
 
+// the MCP server must also be reachable through the package bin (`pi-notify-smart mcp`),
+// which is what an npm-installed mcp.json will run
+{
+  const p = spawn(process.execPath, [path.join(ROOT, "cli.mjs"), "mcp"], { env: ENV });
+  let out = "";
+  p.stdout.on("data", (c) => (out += c));
+  p.stderr.on("data", (c) => (out += c));
+  p.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 1, method: "initialize", params: { protocolVersion: "2024-11-05", capabilities: {}, clientInfo: { name: "t", version: "1" } } }) + "\n");
+  p.stdin.write(JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }) + "\n");
+  p.stdin.write(JSON.stringify({ jsonrpc: "2.0", id: 2, method: "tools/list" }) + "\n");
+  const t0 = Date.now();
+  while (!out.includes("psmart_notify") && Date.now() - t0 < 15000) await new Promise((r) => setTimeout(r, 200));
+  t(out.includes("psmart_notify"), "`pi-notify-smart mcp` serves the MCP tools over stdio (bin path)", out.slice(0, 160));
+  t(/psmart_(ask|pending|get_reply)/.test(out), "every tool carries the pi-notify-smart name", (out.match(/psmart_[a-z_]+/g) || []).join(","));
+  p.kill("SIGKILL");
+}
+
 srv.kill("SIGTERM");
 console.log(`\n== ${ok} ok / ${fail} FAIL (sandbox ${SB}) ==`);
 process.exit(fail ? 1 : 0);

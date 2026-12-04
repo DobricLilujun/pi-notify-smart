@@ -110,6 +110,11 @@ switch (mode) {
     if (ch !== "sms") show(await sendEmail({ subject: "[pi-notify-smart] test", html: `<pre>${txt}</pre>`, text: txt }, cfg));
     break;
   }
+  case "mcp": {
+    // `pi-notify-smart mcp` is what ~/.pi/agent/mcp.json runs after an npm install
+    await import("./server.mjs");
+    break;
+  }
   case "serve": {
     const cfg = loadConfig();
     const s = await ensureServer(cfg, true);
