@@ -77,8 +77,10 @@ const run = async (arg) => {
 console.log("\n== /pi-notify-smart setup: guided configuration from the slash command ==");
 ok(typeof cmds[CMD] === "object" && typeof cmds[CMD].handler === "function", "the command /pi-notify-smart is registered");
 
-// answers, in dialog order: sender, smtp host, smtp port, account, smtp password, IMAP?, imap host, port, user, mailbox, imap password, receivers
+// answers, in dialog order: scope, sender, smtp host, smtp port, account, smtp password, IMAP?,
+// imap host, port, user, mailbox, imap password, receivers, reminders, intensity
 answers.push(
+  "global",
   "me@example.org",
   "smtp.example.org",
   "587",
@@ -91,6 +93,8 @@ answers.push(
   "INBOX",
   "imap-same-password",
   "me@example.org,boss@example.org",
+  "3 20",
+  "heavy",
 );
 const out = await run("/pi-notify-smart setup");
 const joined = out.join("\n");
@@ -98,6 +102,8 @@ ok(/setup done/.test(joined), "the wizard completes", joined.slice(0, 240));
 ok(/sender: me@example.org via account org-mail/.test(joined), "sender + account reported", joined.slice(0, 200));
 ok(/receivers \[global\]: me@example.org, boss@example.org/.test(joined), "setup writes the GLOBAL default (not a session rule)", joined.slice(0, 300));
 ok(/test notification: not delivered/.test(joined), "the built-in test respects email.enabled=false (nothing sent)", joined.slice(-260));
+ok(/reminders \[global\]: 3 reminder\(s\) every 20 min/.test(joined), "the wizard sets the reminders of the same level", joined.slice(-400));
+ok(/intensity \[global\]: heavy \(just set\)/.test(joined), "the wizard sets the intensity of the same level", joined.slice(-400));
 
 const cfg = loadConfig();
 const accs = listAccounts(cfg);
@@ -119,6 +125,28 @@ ok(!cfg.email.sessions?.["sid-setup"], "setup did NOT create a session rule", JS
 ok(!cfg.email.projects?.setupproj, "setup did NOT create a project rule", JSON.stringify(cfg.email.projects));
 ok(r.fromAddr === "me@example.org" && r.account === "org-mail", "the default sender/account comes from the global level", JSON.stringify({ from: r.from, account: r.account }));
 ok(r.imap?.enabled && r.imap.user === "me@example.org", "replies will be read from that mailbox", JSON.stringify(r.imap && { host: r.imap.host, user: r.imap.user }));
+
+const gl = cfg.email.global || {};
+ok(gl.reminder?.maxTotal === 4 && gl.reminder.intervalMin === 20, "reminders stored on the global level (3 reminders = 4 emails max)", JSON.stringify(gl.reminder));
+ok(gl.auto === "heavy", "intensity stored on the global level", JSON.stringify(gl.auto));
+
+// the same wizard, scoped to the project by a word: /pi-notify-smart setup project
+answers.push(
+  "me@example.org", "smtp.example.org", "587", "org-mail", "hunter2-app-password", "false",
+  "proj@x.org,qa@x.org",
+  "1 15",
+  "light",
+);
+const out2 = (await run("/pi-notify-smart setup project")).join("\n");
+ok(/setup done . everything below was written on the project level \(proj-x\)/.test(out2), "setup project: the scope word is respected", out2.slice(-400));
+const cfg2 = loadConfig();
+const pr = cfg2.email.projects?.["proj-x"] || {};
+ok(pr.enabled !== false && (pr.to || []).join(",") === "proj@x.org,qa@x.org", "receivers written on the PROJECT level", JSON.stringify(pr.to));
+ok(pr.reminder?.maxTotal === 2 && pr.reminder.intervalMin === 15, "reminders written on the PROJECT level", JSON.stringify(pr.reminder));
+ok(pr.auto === "light", "intensity written on the PROJECT level", JSON.stringify(pr.auto));
+ok((cfg2.email.global?.to || []).join(",") === "me@example.org,boss@example.org", "the global default kept its receivers", JSON.stringify(cfg2.email.global?.to));
+const rr = resolveRoute(cfg2, "proj-x", "sid-setup");
+ok(rr.scope === "project" && rr.to.length === 2, "this session now follows the project rule", JSON.stringify({ scope: rr.scope, to: rr.to }));
 
 console.log("\n== anti-spoofing: a level cannot send with a mailbox it does not own ==");
 const { execFileSync } = await import("node:child_process");

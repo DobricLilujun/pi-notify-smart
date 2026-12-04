@@ -12,6 +12,11 @@
   session remains session-scoped unless a level (`global` / `project` / `session`) is named.
 - **`pi-notify-smart prefs add|remove --level global|project|session`** documented in README and
   `docs/SETUP-GUIDE.md` with the "configure once globally, then add/remove receivers" model.
+- **`setup` is the whole configuration, in the slash command**: it asks the **scope**
+  (global by default, `setup project` / `setup session` / `--project <name>` to choose) and then walks
+  through sender, SMTP/IMAP rights, receivers, **reminders** and intensity — all written on that one
+  level, with the effective values shown before you answer. `PI_NOTIFY_SETUP_QUIET=1` skips the scope
+  question for scripts. No config file, no terminal, no restart.
 - **`reminder`: the nagging policy becomes a setting**, per level like everything else:
   `/pi-notify-smart reminder <n> [every <min>] [off|on|default] [global|project|session]`,
   `pi-notify-smart prefs reminder --level global --max 2 --every 20`, and a **Set reminders** field plus a

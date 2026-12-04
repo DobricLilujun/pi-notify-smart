@@ -138,7 +138,7 @@ function flagsOf(tokens) {
 }
 
 const HELP = [
-  "/pi-notify-smart setup                        guided setup of the DEFAULT (global level): sender, SMTP/IMAP rights, receivers",
+  "/pi-notify-smart setup [global|project|session]      guided setup of ONE level: sender, rights, receivers, reminders, intensity",
   "/pi-notify-smart                       state of this session (who is notified, sender, mailbox, intensity)",
   "/pi-notify-smart a@x.com[,b@x.com]     notify these addresses (this session)",
   "/pi-notify-smart add <emails>          add receivers to THIS session (add-receiver global|project|session <emails> to choose the level)",
@@ -452,19 +452,34 @@ export default function (pi) {
         say(statusText(s), s?.notify ? "info" : "warning");
         return;
       }
-      // /pi-notify-smart setup  -> guided configuration of the DEFAULT: level GLOBAL
-      // (sender + SMTP/IMAP rights + receivers). --session / --project <name> scope it elsewhere.
+      // /pi-notify-smart setup [global|project|session]  -> guided configuration of ONE level:
+      // scope, sender + SMTP/IMAP rights, receivers, reminders, intensity. Default scope: GLOBAL.
       if (first === "setup" || first === "wizard") {
         const level0 = levelFromFlags({ global: f.global, project: typeof f.project === "string" ? f.project : undefined, session: f.session }, "setup");
-        // setup configures the DEFAULT (global) unless the human explicitly scopes it
-        const level = level0 === "session" && !f.session ? "global" : level0;
+        let level = level0 === "session" && !f.session ? "global" : level0;
+        // the scope may be typed as a word: /pi-notify-smart setup project   ·   setup session
+        let word = String(tokens[1] || "").toLowerCase();
+        if (["global", "project", "session"].includes(word)) {
+          level = word;
+          // the scope word must not be mistaken for the sender address typed after setup
+          if (f._ && f._[0] && String(f._[0]).toLowerCase() === word) f._ = f._.slice(1);
+        }
+        else if (level === "global" && f.global === undefined && f.project === undefined && f.session === undefined && !process.env.PI_NOTIFY_SETUP_QUIET) {
+          const ans = String((await ask("Scope of this setup: global (all of Pi) / project / session   [Enter = global]", "global")) || "global").toLowerCase();
+          if (/^(p|proj|project)$/.test(ans)) level = "project";
+          else if (/^(s|sess|session)$/.test(ans)) level = "session";
+          else level = "global";
+        }
         const key = level === "session" ? sid : level === "project" ? (typeof f.project === "string" ? f.project : projectId()) : null;
         const st = await refreshStatus();
         const cur = st?.sender || "";
-        say(`pi-notify-smart setup (3 minutes, writes the DEFAULT for ${level === "global" ? "all of Pi" : `the ${level} level`}): 1) which mailbox SENDS 2) its SMTP/IMAP rights 3) who RECEIVES.
-Current: ${cur || "no sender"} | receivers: ${st?.notify ? (st.receivers || []).join(", ") : "nobody"}.
+        const scopeTxt = level === "global" ? "all of Pi (global)" : `the ${level} level${key ? ` (${key})` : ""}`;
+        say(`pi-notify-smart setup — 4 questions, everything written on ${scopeTxt}:
+  1) which mailbox SENDS   2) its SMTP/IMAP rights   3) who RECEIVES   4) how often it may REMIND.
+Scope: ${scopeTxt}${level === "global" ? "  (change it with: /pi-notify-smart setup project  ·  setup session)" : ""}
+Current: ${cur || "no sender"} | receivers: ${st?.notify ? (st.receivers || []).join(", ") : "nobody"} | reminders: ${reminderText(st?.reminder)} | intensity: ${st?.auto?.mode || "medium"}
 Passwords are typed into a dialog then stored in a 0600 file (never in argv, never shown back).
-Scope it elsewhere with --session or --project <name>. If your UI shows no dialog, use: /pi-notify-smart set-sender <you@gmail.com> --pass-file ~/pass.txt`, "info");
+If your UI shows no dialog, use: /pi-notify-smart set-sender <you@gmail.com> --pass-file ~/pass.txt`, "info");
         const from = (f._ && f._[0]) || (await ask("Sending mailbox (the address notifications come FROM):", (cur.match(/<([^>]+)>/) || [])[1] || "")) || "";
         if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(from)) {
           say(`setup stopped: "${from}" is not a valid address`, "warning");
@@ -493,6 +508,15 @@ Alternative without a dialog: /pi-notify-smart set-sender ${from} --pass-file ~/
         }
         const recvDefault = (st?.receivers && st.receivers.length) ? st.receivers.join(",") : from;
         const to = (await ask("Who RECEIVES the notifications of this level (comma-separated):", recvDefault)) || recvDefault;
+        // 4) how hard may it nag an unanswered card (reminders), at THIS level
+        const remCur = st?.reminder || {};
+        const remDefault = remCur.enabled === false || remCur.reminders === 0 ? "0" : `${remCur.reminders ?? 4} ${remCur.intervalMin ?? 30}`;
+        const remAns = String((await ask("REMINDERS while a card is unanswered: how many, every how many minutes? (0 = never remind):", remDefault)) ?? "").trim().toLowerCase();
+        const remOff = /(^|\s)(0|off|never|no)(\s|$)/.test(remAns) || /^0/.test(remAns);
+        const remNums = (remAns.match(/\d+/g) || []).map(Number);
+        // 5) intensity of the automatic notifications at THIS level (Enter = keep)
+        const autoAns = String((await ask(`Intensity of automatic notifications [${st?.auto?.mode || "medium"}]: light / medium / heavy / off (Enter = keep)`, "")) ?? "").trim().toLowerCase();
+        const autoMode = ["light", "medium", "heavy", "off"].includes(autoAns) ? autoAns : null;
         try {
           const r = await cli([
             "prefs", "set-sender", "--level", level, ...(key ? ["--key", key] : []), "--from", from,
@@ -510,15 +534,27 @@ Alternative without a dialog: /pi-notify-smart set-sender ${from} --pass-file ~/
             say(`setup: receivers refused: ${r2.error}`, "error");
             return;
           }
+          // the reminder policy is written on the SAME level the setup is scoped to
+          const remCmd = ["prefs", "reminder", "--level", level, ...(key ? ["--key", key] : [])];
+          if (!remAns) remCmd.push("--unset"); // Enter = inherit the level above, nothing invented
+          else if (remOff) remCmd.push("--off", "--max", "0");
+          else {
+            if (remNums.length) remCmd.push("--max", String(remNums[0]));
+            if (remNums.length > 1) remCmd.push("--every", String(remNums[1]));
+          }
+          const r4 = await cli(remCmd);
+          const r5 = autoMode ? await cli(["prefs", "auto", "--mode", autoMode, "--level", level, ...(key ? ["--key", key] : [])]) : null;
+          if (r4 && r4.ok === false) say(`setup: reminders refused: ${r4.error}`, "warning");
           const r3 = await cli(["prefs", "test", "--project", projectId(), ...(sid ? ["--session", sid] : [])]);
           const s2 = await refreshStatus();
-          say(`setup done.
+          say(`setup done — everything below was written on ${scopeTxt}.
 sender: ${r.from} via account ${r.account} (${smtpUser(r)})
 receivers [${level}]: ${(s2?.receivers || []).join(", ")}
 reply mailbox watched: ${s2?.reply_mailbox || "imap off"}
-intensity: ${s2?.auto?.mode || "medium"}
+reminders [${level}]: ${reminderText(r4?.reminder || s2?.reminder)}
+intensity [${level}]: ${r5?.ok ? `${autoMode} (just set)` : s2?.auto?.mode || "medium"}
 test notification: ${r3?.delivered?.length ? "DELIVERED -> check your inbox and REPLY to it (a 2nd reply = append)" : `not delivered (${r3?.suppressed || (r3?.deliveries || []).map((d) => d.skipped || d.error).join(",")})`}
-Next: /pi-notify-smart status · /pi-notify-smart auto heavy · timeline: http://<LAN>:8790/timeline`, "info");
+Next: /pi-notify-smart status · add receivers: /pi-notify-smart add <email> · reminders: /pi-notify-smart reminder 3 · timeline: http://<LAN>:8790/timeline`, "info");
         } catch (e) {
           say(`pi-notify-smart setup: ${e.message}`, "error");
         }
@@ -599,6 +635,7 @@ light: long turns only | medium: default | heavy: every completed turn | off: ne
         if (nums.length) args.push("--max", String(nums[0]));
         const ev = low.indexOf("every");
         if (ev >= 0 && /^\d+$/.test(rest[ev + 1] || "")) args.push("--every", String(rest[ev + 1]));
+        else if (nums.length > 1) args.push("--every", String(nums[1])); // `reminder 3 20` = 3 reminders every 20 min
         if (f.every !== undefined) args.push("--every", String(f.every));
         const r = await cli(args);
         if (!r.ok) {

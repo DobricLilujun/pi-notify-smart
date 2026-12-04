@@ -64,17 +64,23 @@ places that all use one store**. Configure it once, see it everywhere.
 | **CLI / MCP env** (`pi-notify-smart prefs …`, `PI_NOTIFY_*`) | systemd, containers, pi-web's *Settings → MCP* row | `prefs set-sender …` |
 
 ```bash
-/pi-notify-smart setup                      # 3 questions: sender, rights, receivers → GLOBAL default
-/pi-notify-smart setup --session            # same wizard, scoped to this session instead
+/pi-notify-smart setup                      # asks the scope, then 4 questions: sender, rights,
+                                          # receivers, reminders → written on GLOBAL by default
+/pi-notify-smart setup project              # same wizard, written on the PROJECT level (this folder)
+/pi-notify-smart setup session              # ... on THIS session only
+/pi-notify-smart setup --project my-app     # ... on another project
 /pi-notify-smart add boss@x.com             # add a receiver: this session by default
 /pi-notify-smart add-receiver global boss@x.com    # … or project / session, named explicitly
 /pi-notify-smart remove boss@x.com          # remove one address (remove-receiver <level> … to choose)
 ```
 
-**One rule to remember:** anything typed inside a session changes **that session** — except `setup`,
-which always writes the **global default**, and any command where you name the level
+**One rule to remember:** anything typed inside a session changes **that session** — except `setup`
+(which asks which scope to write, defaulting to **global**), and any command where you name the level
 (`global` / `project` / `session`). You configure the mailboxes once, afterwards you only add or remove
-receivers.
+receivers, or tune the reminders. Nothing needs a config file, a terminal, or a restart.
+
+Set `PI_NOTIFY_SETUP_QUIET=1` in the environment (or pass `--global` / `--project <name>` / `--session`)
+if you want the wizard to skip the scope question — handy in scripts and containers.
 
 ```bash
 pi-notify-smart prefs set-sender --level global \
@@ -140,6 +146,7 @@ one project or session:
 /pi-notify-smart reminder off                # reminders off for this level
 /pi-notify-smart reminder default            # remove the override, inherit again
 /pi-notify-smart reminder global 1           # the default for all of Pi
+/pi-notify-smart reminder project 0          # this project never gets a reminder
 /pi-notify-smart reminder                    # show what applies here and where it comes from
 ```
 

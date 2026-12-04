@@ -293,6 +293,8 @@ console.log("\n== /pi-notify-smart reminder (slash) ==");
   out = await run("/pi-notify-smart reminder global 1 every 15");
   ok(out.some((x) => /reminders \[global\] -> 1 reminder\(s\), every 15 min/.test(x.m)), "/pi-notify-smart reminder global 1 every 15", JSON.stringify(out));
   ok((rawCfg().email.global?.reminder?.maxTotal ?? 0) === 2 && rawCfg().email.global.reminder.intervalMin === 15, "the level word writes the global level", JSON.stringify(rawCfg().email.global?.reminder));
+  out = await run("/pi-notify-smart reminder 2 45");
+  ok(out.some((x) => /reminders \[session\] -> 2 reminder\(s\), every 45 min/.test(x.m)), "/pi-notify-smart reminder 2 45 (bare second number = interval)", JSON.stringify(out));
   out = await run("/pi-notify-smart reminder off");
   ok(out.some((x) => /reminders \[session\] -> no reminder/.test(x.m)), "/pi-notify-smart reminder off mutes the reminders", JSON.stringify(out));
   out = await run("/pi-notify-smart reminder default");
