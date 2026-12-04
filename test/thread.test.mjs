@@ -1,0 +1,145 @@
+// Threads on a card: reply #1 answers, replies #2+ APPEND, "#close"/Close button ends it.
+// ALL in a sandbox (PI_NOTIFY_* set BEFORE importing the project modules).
+process.env.PI_NOTIFY_INBOX = "/tmp/pn-thread-inbox.json";
+process.env.PI_NOTIFY_STATE = "/tmp/pn-thread-state.json";
+process.env.PI_NOTIFY_RUN_ROOT = "/tmp/pn-thread";
+process.env.PI_NOTIFY_CONFIG = "/tmp/pn-thread-config.json";
+delete process.env.PI_NOTIFY_PAUSE;
+
+import fs from "node:fs";
+import os from "node:os";
+import http from "node:http";
+
+const SB = process.env.PI_NOTIFY_RUN_ROOT;
+fs.rmSync(SB, { recursive: true, force: true });
+fs.mkdirSync(SB, { recursive: true });
+fs.writeFileSync(process.env.PI_NOTIFY_INBOX, JSON.stringify({ questions: [], replies: [] }));
+fs.writeFileSync(process.env.PI_NOTIFY_STATE, "{}");
+{
+  const src = JSON.parse(fs.readFileSync(os.homedir() + "/pi-notify-smart/config.json", "utf8"));
+  src.email.projects = {};
+  src.email.sessions = {};
+  src.email.global = { enabled: false, to: [] };
+  src.web.port = Number(process.env.PN_T_PORT || 8797);
+  src.web.baseUrl = `http://127.0.0.1:${src.web.port}`;
+  src.notify.reminder = { enabled: false, intervalMin: 30, maxTotal: 5 };
+  src.timeline = { ...(src.timeline || {}), enabled: false };
+  fs.writeFileSync(process.env.PI_NOTIFY_CONFIG, JSON.stringify(src, null, 2));
+}
+
+const { newQuestion, recordReply, getQuestion, repliesFor, openThreads, threadOpen, closeQuestion, findOpenQuestion, pendingQuestions, updateQuestion } = await import("../lib/inbox.mjs");
+const { isThreadClose } = await import("../lib/imap.mjs");
+const { loadConfig } = await import("../lib/config.mjs");
+const { startServer } = await import("../lib/webserver.mjs");
+
+let n = 0;
+const fails = [];
+const ok = (c, label, extra = "") => {
+  n++;
+  if (c) console.log(`  ok   ${label}`);
+  else {
+    fails.push(label);
+    console.log(`  FAIL ${label} ${String(extra).slice(0, 200)}`);
+  }
+};
+
+const cfg = loadConfig();
+const ROUTE = { scope: "session", to: ["alice@example.com"], from: null, account: null, imapKey: "imap.example.com:993:agent@example.com:INBOX" };
+
+console.log("\n== threads: reply #1 answers, #2+ append ==");
+const q = newQuestion({ project: "demoproj", question: "which plan?", note: "out", ttlMinutes: 120, sessionId: "sid-1", route: ROUTE, kind: "decision", autoReply: "go B" });
+const r1 = recordReply(q.id, q.token, "use plan B", "email");
+ok(r1.ok && r1.reply.seq === 1 && r1.mode === "answer", "reply #1 = the answer (seq 1)", JSON.stringify(r1));
+const r2 = recordReply(q.id, q.token, "and add the e2e test", "email");
+ok(r2.ok && r2.reply.seq === 2 && r2.mode === "append", "reply #2 = APPEND (seq 2)", JSON.stringify(r2));
+const r3 = recordReply(q.id, q.token, "and a third requirement", "web");
+ok(r3.ok && r3.reply.seq === 3 && r3.mode === "append", "reply #3 = APPEND again", JSON.stringify(r3));
+
+let qq = getQuestion(q.id);
+ok(qq.replyCount === 3 && qq.threadOpen === true, "the card keeps 3 replies and stays open", JSON.stringify({ rc: qq.replyCount, to: qq.threadOpen }));
+ok(repliesFor(q.id).length === 3 && repliesFor(q.id)[1].answer === "and add the e2e test", "repliesFor() lists the thread in order");
+ok(qq.answered === "use plan B", "the headline answer stays reply #1", JSON.stringify(qq.answered));
+
+console.log("\n== a live thread blocks a duplicate card (reuse instead) ==");
+ok(findOpenQuestion("demoproj", "sid-1", { liveThread: true })?.id === q.id, "findOpenQuestion(liveThread) finds the answered thread");
+ok(!findOpenQuestion("demoproj", "sid-1"), "without liveThread it no longer counts as awaiting a first reply");
+ok(!pendingQuestions().some((x) => x.id === q.id), "pendingQuestions() = cards awaiting their FIRST reply");
+ok(openThreads().some((x) => x.id === q.id), "openThreads() lists it for appends");
+ok(threadOpen(qq), "threadOpen(q) true while answered, not closed, not expired");
+
+console.log("\n== each reply refreshes the TTL ==");
+const before = qq.expires;
+updateQuestion(q.id, { expires: Date.now() + 60_000 }); // simulate a card about to expire
+const r4 = recordReply(q.id, q.token, "late requirement", "email");
+qq = getQuestion(q.id);
+ok(r4.ok && qq.expires > Date.now() + 100 * 60_000, "a reply restarts the 2h TTL", JSON.stringify({ before, after: qq.expires, now: Date.now() }));
+
+console.log("\n== explicit close (#close / Close button / thread close) ==");
+ok(isThreadClose(cfg, "#close") && isThreadClose(cfg, " #STOP "), "close keywords recognized", JSON.stringify(cfg.notify.thread.closeKeywords));
+ok(!isThreadClose(cfg, "#close and also do X"), "a real instruction is NOT a close keyword");
+ok(!isThreadClose(cfg, ""), "an empty body is not a close keyword");
+const refused = recordReply(q.id, "wrong-token", "x", "web");
+ok(!refused.ok && /token/.test(refused.error), "a wrong token is refused");
+closeQuestion(q.id, "closed by the human (reply #close)");
+const after = recordReply(q.id, q.token, "requirement after close", "email");
+ok(!after.ok && /closed/.test(after.error), "a closed thread refuses further replies", JSON.stringify(after));
+ok(!openThreads().some((x) => x.id === q.id), "closed: no longer an open thread");
+
+console.log("\n== maxAppends guard ==");
+const q2 = newQuestion({ project: "demoproj2", question: "card", ttlMinutes: 5, sessionId: "sid-2", route: ROUTE, kind: "done" });
+updateQuestion(q2.id, { maxAppends: 2 });
+recordReply(q2.id, q2.token, "a1", "email");
+recordReply(q2.id, q2.token, "a2", "email");
+const over = recordReply(q2.id, q2.token, "a3", "email");
+ok(!over.ok && /thread full/.test(over.error), "beyond maxAppends the thread is refused", JSON.stringify(over));
+
+console.log("\n== web: the card page keeps a reply form (append) + a Close button ==");
+const q3 = newQuestion({ project: "webdemo", question: "deploy now?", note: "body", ttlMinutes: 120, sessionId: "sid-3", route: ROUTE, kind: "decision", autoReply: "yes go" });
+const srv = await startServer(cfg, true);
+ok(!!srv.server, `reply server up on ${cfg.web.port}`, srv.error || "");
+const PORT = cfg.web.port;
+const get = async (p) => {
+  const r = await fetch(`http://127.0.0.1:${PORT}${p}`);
+  return { status: r.status, body: await r.text() };
+};
+const post = async (p, form) => {
+  const r = await fetch(`http://127.0.0.1:${PORT}${p}`, { method: "POST", headers: { "content-type": "application/x-www-form-urlencoded" }, body: new URLSearchParams(form).toString(), redirect: "manual" });
+  return { status: r.status, body: await r.text() };
+};
+let page = await get(`/q/${q3.id}?t=${q3.token}`);
+ok(page.status === 200 && /Send this reply to Pi/.test(page.body), "page 1: the first reply form", page.body.slice(0, 120));
+await post(`/a/${q3.id}`, { t: q3.token, msg: "yes, but only on staging" });
+page = await get(`/q/${q3.id}?t=${q3.token}`);
+ok(/Append requirement #2 to Pi/.test(page.body), "page 2: after reply #1 the form is still there = APPEND", page.body.slice(0, 200));
+ok(/Close this card \(stop reminders\)/.test(page.body), "page 2: a Close button is offered");
+await post(`/a/${q3.id}`, { t: q3.token, msg: "and keep the rollback plan" });
+page = await get(`/q/${q3.id}?t=${q3.token}`);
+const appends = (page.body.match(/➕ append/g) || []).length;
+ok(appends === 1 && /#2/.test(page.body), "the thread shows reply #2 flagged as an append", `found=${appends}`);
+ok(/Append requirement #3 to Pi/.test(page.body), "the next append is numbered #3");
+// the body parser must not duplicate the payload (bug found on /a)
+ok(getQuestion(q3.id).replyCount === 2, "two replies recorded, payload not duplicated", JSON.stringify({ rc: getQuestion(q3.id).replyCount }));
+const closedPage = await get(`/x/${q3.id}?t=${q3.token}`);
+ok(/Card closed/.test(closedPage.body), "/x closes the card from the browser");
+const afterClose = await get(`/q/${q3.id}?t=${q3.token}`);
+ok(!/name="msg"/.test(afterClose.body) && /(Thread|Card) closed/.test(afterClose.body), "closed: no form any more", `hasForm=${/name="msg"/.test(afterClose.body)} closedShown=${/Card closed/.test(afterClose.body)}`);
+const refusedWeb = await post(`/a/${q3.id}`, { t: q3.token, msg: "too late" });
+ok(/question closed/.test(refusedWeb.body), "web refuses a reply to a closed card", refusedWeb.body.slice(0, 160));
+
+console.log("\n== CLI: thread list / show / close ==");
+const { execFileSync } = await import("node:child_process");
+const cli = (args) => JSON.parse(execFileSync(process.execPath, ["cli.mjs", ...args], { env: process.env, maxBuffer: 8e6 }).toString());
+const tl = cli(["thread", "list", "--session", "sid-3", "--project", "webdemo"]);
+ok(Array.isArray(tl.threads), "thread list answers JSON", JSON.stringify(tl).slice(0, 120));
+const ts = cli(["thread", "show", q3.id]);
+ok(ts.threads?.[0]?.replies?.length === 2, "thread show returns the card replies", JSON.stringify(ts).slice(0, 160));
+const q4 = newQuestion({ project: "webdemo", question: "another card", ttlMinutes: 60, sessionId: "sid-4", route: ROUTE, kind: "decision" });
+recordReply(q4.id, q4.token, "go", "email");
+const tc = cli(["thread", "close", "--session", "sid-4", "--project", "webdemo"]);
+ok(tc.closed?.includes(q4.id), "thread close closes the session's open thread", JSON.stringify(tc).slice(0, 160));
+const rp = cli(["replies", "--session", "sid-3", "--project", "webdemo"]);
+ok(rp.every((r) => typeof r.seq === "number" && r.mode), "cli replies carry seq + mode + thread TTL", JSON.stringify(rp[0] || {}).slice(0, 200));
+
+console.log(`\n== ${n - fails.length} ok / ${fails.length} FAIL ==`);
+if (srv.server) srv.server.close();
+process.exit(fails.length ? 1 : 0);

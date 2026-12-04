@@ -1,0 +1,29 @@
+# pi-notify-smart service: reply links + IMAP polling + timeline web UI
+#
+# install (user service, no root needed):
+#   cp docs/pi-notify-smart.service.example ~/.config/systemd/user/pi-notify-smart.service
+#   systemctl --user daemon-reload && systemctl --user enable --now pi-notify-smart
+#   systemctl --user status pi-notify-smart      # web UI: http://<LAN-IP>:8790  (settings + timeline)
+#
+# keep the old unit stopped when you switch:
+#   systemctl --user disable --now pi-notify
+
+[Unit]
+Description=pi-notify-smart reply server (reply links + IMAP polling + timeline)
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+# adjust if you installed the package somewhere else (npm -g, git clone, ...)
+WorkingDirectory=%h/pi-notify-smart
+ExecStart=%h/.local/bin/node %h/pi-notify-smart/cli.mjs serve
+Restart=on-failure
+RestartSec=5
+# one process = reply pages + settings page + timeline + IMAP poll every 60s
+Environment=PI_NOTIFY_WEB_PORT=8790
+# optional hardening: keep secrets out of the unit file, use refs instead
+# Environment=PI_NOTIFY_SMTP_PASS_REF=env:PN_SMTP_PASS
+
+[Install]
+WantedBy=default.target

@@ -1,0 +1,50 @@
+# pi-notify-smart end-to-end laboratory, fully offline:
+#   mail  = a REAL SMTP + IMAP server (so the mail path is really tested, no personal account involved)
+#   agent = an isolated Pi + pi-web + this package, in its own container
+#
+#   PN_PI_MODULES=/path/to/global/node_modules PN_PI_AGENT=$HOME/.pi/agent \
+#     docker compose -f docker/e2e/compose.yml up -d
+#   node docker/e2e/run.mjs        # the whole checklist (headless + browser), sets those two vars for you
+name: pns-e2e
+
+services:
+  mail:
+    image: greenmail/standalone:latest
+    environment:
+      # synthetic mailboxes; the password is a test password, this server never reaches the internet
+      JAVA_OPTS: >-
+        -Dgreenmail.users=e2e-agent@mail.test:e2e-apppassword,human@mail.test:e2e-apppassword
+        -Dgreenmail.verbose=true
+    ports:
+      - "11025:3025" # SMTP
+      - "11143:3143" # IMAP
+
+  agent:
+    image: node:22-slim
+    depends_on: [mail]
+    # Pi itself and this package stay on the host; the container only mounts them read-only
+    volumes:
+      - ../..:/opt/pns
+      - ${PN_PI_MODULES:?set PN_PI_MODULES to the global node_modules folder containing Pi}:/opt/pi/node_modules:ro
+      - ${PN_PI_AGENT:?set PN_PI_AGENT to $HOME/.pi/agent (only settings.json and models.json are read)}:/opt/pi-host:ro
+      - pns-e2e-work:/opt/e2e
+    environment:
+      HOME: /root
+      PI_NOTIFY_CONFIG: /opt/e2e/config.json
+      PI_NOTIFY_RUN_ROOT: /opt/e2e
+      PI_NOTIFY_SECRETS_DIR: /opt/e2e/secrets
+      PI_NOTIFY_INBOX: /opt/e2e/inbox.json
+      PI_NOTIFY_STATE: /opt/e2e/state.json
+      PI_NOTIFY_PAUSE: /opt/e2e/paused
+      PI_NOTIFY_TL: /opt/e2e/timeline.json
+      PI_NOTIFY_TL_INDEX: /opt/e2e/timeline-index.json
+      PI_NOTIFY_WEB_PORT: "8790"
+      PI_NOTIFY_DEBUG_LOG: /opt/e2e/ext-debug.log
+      PI_NOTIFY_TL_DEBUG_LOG: /opt/e2e/timeline-ext.log
+    ports:
+      - "3199:3199" # pi-web (driven by the browser pass)
+      - "18790:8790" # pi-notify-smart reply/settings/timeline pages
+    command: ["sleep", "infinity"]
+
+volumes:
+  pns-e2e-work:

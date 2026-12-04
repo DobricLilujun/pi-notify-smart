@@ -1,10 +1,10 @@
 {
   "name": "pi-notify-smart",
-  "version": "1.2.0",
-  "description": "Pi / pi-web notification pipeline: the agent judges with its own model when a human must step in, sends a replyable email card, and injects the email reply back into the exact Pi session. Per-level routing (session/project/global), intensity tiers light/medium/heavy/off, per-level sender with mailbox rights, secrets kept out of config.",
+  "version": "1.3.0",
+  "description": "pi-notify-smart: replyable email/SMS notifications for Pi with per-level routing, append threads, guided slash setup, and a per-session timeline (map view) for version/flow management.",
   "main": "cli.mjs",
   "bin": {
-    "pi-notify": "./cli.mjs"
+    "pi-notify-smart": "./cli.mjs"
   },
   "directories": {
     "lib": "lib"
@@ -14,24 +14,28 @@
     "test:levels": "node test/levels.test.mjs",
     "test:reply": "node test/reply.test.mjs",
     "test:paths": "node test/paths.test.mjs",
+    "test:thread": "node test/thread.test.mjs",
+    "test:timeline": "node test/timeline.test.mjs",
+    "test:serve": "node test/serve.test.mjs",
     "prepack": "node scripts/audit-publish.mjs",
     "prepublishOnly": "node scripts/audit-publish.mjs",
-    "audit:publish": "node scripts/audit-publish.mjs"
+    "audit:publish": "node scripts/audit-publish.mjs",
+    "timeline:index": "node cli.mjs timeline index"
   },
   "keywords": [
-    "pi-package",
     "pi",
-    "pi-coding-agent",
-    "pi-web",
+    "pi-package",
+    "pi-extension",
     "notifications",
     "email",
     "imap",
-    "human-in-the-loop",
-    "mcp"
+    "timeline",
+    "coding-agent"
   ],
   "pi": {
     "extensions": [
-      "./extensions/pi-notify-auto.mjs"
+      "./extensions/pi-notify-auto.mjs",
+      "./extensions/pi-notify-timeline.mjs"
     ],
     "changelogPath": "./CHANGELOG.md"
   },
@@ -59,7 +63,7 @@
   "publishConfig": {
     "access": "public"
   },
-  "homepage": "https://github.com/DobricLilujun/pi-notify-smart#readme",
+  "homepage": "https://github.com/DobricLilujun/pi-notify-smart",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/DobricLilujun/pi-notify-smart.git"

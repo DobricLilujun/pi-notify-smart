@@ -8,6 +8,8 @@
 //   node cli.mjs pending                pending questions + unread replies
 //   node cli.mjs close <qid>|--session --project [--reason]   close card(s) without recording a reply
 //   node cli.mjs remind [--session SID] [--project P]         send due reminder emails (notify.reminder)
+//   node cli.mjs thread list|show <qid>|close [--session SID] [--project P]   cards are threads: reply #2+ = append
+//   node cli.mjs timeline status|index [--summarize] [--limit N]|show <sessionId>|turn <json>   session timeline
 //   node cli.mjs reply <qid> <text>     answer from the machine (same as the button)
 //   node cli.mjs answers                replies received
 //   node cli.mjs tunnel                 cloudflared tunnel (public URL for the reply link)
@@ -15,9 +17,9 @@ import { runNotify, askHuman, ensureServer, pendingQuestions, unreplied, claimRe
 import { unrepliedFor, unrepliedUnowned } from "./lib/inbox.mjs";
 import { sendSms, sendEmail } from "./lib/notify.mjs";
 import { loadConfig } from "./lib/config.mjs";
-import { getQuestion, recordReply, questionLink, baseUrl, TUNNEL_PATH, PAUSE_PATH, isPaused, closeQuestion, closeOpenQuestions } from "./lib/inbox.mjs";
+import { getQuestion, recordReply, questionLink, baseUrl, TUNNEL_PATH, PAUSE_PATH, isPaused, closeQuestion, closeOpenQuestions, openThreads, repliesFor, threadOpen, pendingQuestions as inboxPending } from "./lib/inbox.mjs";
 import { pollEmailReplies } from "./lib/imap.mjs";
-import { resolveRoute, routeSummary, setProjectRoute, detectProjects, statusFor, setReceivers, muteLevel, removeReceiver, setSender, ensureAccount, listAccounts, parseFlags, ensureLevelsShape, describeSecret, setAuto, resolveAuto, autoTable, AUTO_MODE_NAMES } from "./lib/routes.mjs";
+import { resolveRoute, routeSummary, setProjectRoute, detectProjects, statusFor, setReceivers, muteLevel, removeReceiver, setSender, ensureAccount, listAccounts, parseFlags, ensureLevelsShape, describeSecret, setAuto, resolveAuto, autoTable, AUTO_MODE_NAMES, watchedMailboxes } from "./lib/routes.mjs";
 import { CONFIG_PATH, loadState, saveState } from "./lib/config.mjs";
 import fs from "node:fs";
 import * as require_routes from "./lib/routes.mjs";
@@ -105,7 +107,7 @@ switch (mode) {
     const ch = input.channel || "sms";
     const txt = input.message || `Test pi-notify ${new Date().toLocaleTimeString("en-GB")}`;
     if (ch !== "email") show(await sendSms(txt, cfg));
-    if (ch !== "sms") show(await sendEmail({ subject: "[pi-notify] test", html: `<pre>${txt}</pre>`, text: txt }, cfg));
+    if (ch !== "sms") show(await sendEmail({ subject: "[pi-notify-smart] test", html: `<pre>${txt}</pre>`, text: txt }, cfg));
     break;
   }
   case "serve": {
@@ -118,7 +120,10 @@ switch (mode) {
     console.log(`pi-notify: http://0.0.0.0:${cfg.web.port}  (base: ${baseUrl(cfg)})`);
     console.log("pending questions:", pendingQuestions().length, "| reponses non lues:", unreplied().length);
     const pollSec = Math.max(15, cfg.email?.imap?.pollSec || 60);
-    if (cfg.email?.imap?.enabled) {
+    // the mailboxes to watch come from the ROUTING (any level may declare an IMAP mailbox),
+    // not from the legacy global email.imap block alone
+    const boxes = watchedMailboxes(cfg);
+    if (boxes.length) {
       const tick = async () => {
         try {
           const r = await pollEmailReplies(loadConfig());
@@ -130,7 +135,9 @@ switch (mode) {
       };
       void tick();
       setInterval(tick, pollSec * 1000);
-      console.log(`IMAP poll every ${pollSec}s (mailbox: ${cfg.email.imap.user || cfg.email.imap.host})`);
+      console.log(`IMAP poll every ${pollSec}s (${boxes.length} mailbox(es): ${boxes.map((b) => b.imap.user || b.imap.host).join(", ")})`);
+    } else {
+      console.log("IMAP poll disabled: no reply mailbox configured (set one with /pi-notify-smart setup or set-sender --imap-host ...)");
     }
     // reminder scan for ALL open cards (covers sessions that closed in the meantime)
     const REM = cfg.notify?.reminder || {};
@@ -235,8 +242,8 @@ switch (mode) {
       const creds = f["creds-stdin"] ? JSON.parse(await readStdin()) : {};
       const r = ensureAccount(CONFIG_PATH, name, {
         label: f.label,
-        smtp: { host: f["smtp-host"], port: f["smtp-port"], secure: f["smtp-secure"] === "true" ? true : f["smtp-secure"] === "false" ? false : undefined, user: f["smtp-user"] },
-        imap: f["imap-host"] || creds.imapPass ? { host: f["imap-host"], port: f["imap-port"], secure: f["imap-secure"] === "false" ? false : true, user: f["imap-user"], mailbox: f.mailbox } : undefined,
+        smtp: { host: f["smtp-host"], port: f["smtp-port"], secure: f["smtp-secure"] === "true" ? true : f["smtp-secure"] === "false" ? false : undefined, insecureTls: f["insecure-tls"] === "true" || undefined, user: f["smtp-user"] },
+        imap: f["imap-host"] || creds.imapPass ? { host: f["imap-host"], port: f["imap-port"], secure: f["imap-secure"] === "false" ? false : true, insecureTls: f["insecure-tls"] === "true" || undefined, user: f["imap-user"], mailbox: f.mailbox } : undefined,
         pass: creds.smtpPass || f["pass-file"] || f["pass-env"] ? creds.smtpPass || (f["pass-file"] ? fs.readFileSync(f["pass-file"], "utf8").trim() : undefined) || `env:${f["pass-env"]}` : undefined,
         imapPass: creds.imapPass,
       });
@@ -249,8 +256,8 @@ switch (mode) {
         from: f.from || f._[0] || null,
         account: f.account || null,
         label: f.label,
-        smtp: f["smtp-host"] || creds.smtpPass ? { host: f["smtp-host"], port: f["smtp-port"], secure: f["smtp-secure"] === "true" ? true : f["smtp-secure"] === "false" ? false : undefined, user: f["smtp-user"] } : undefined,
-        imap: f["imap-host"] || creds.imapPass ? { host: f["imap-host"], port: f["imap-port"], secure: f["imap-secure"] === "false" ? false : true, user: f["imap-user"], mailbox: f.mailbox } : undefined,
+        smtp: f["smtp-host"] || creds.smtpPass ? { host: f["smtp-host"], port: f["smtp-port"], secure: f["smtp-secure"] === "true" ? true : f["smtp-secure"] === "false" ? false : undefined, insecureTls: f["insecure-tls"] === "true" || undefined, user: f["smtp-user"] } : undefined,
+        imap: f["imap-host"] || creds.imapPass ? { host: f["imap-host"], port: f["imap-port"], secure: f["imap-secure"] === "false" ? false : true, insecureTls: f["insecure-tls"] === "true" || undefined, user: f["imap-user"], mailbox: f.mailbox } : undefined,
         pass: creds.smtpPass,
         imapPass: creds.imapPass,
       });
@@ -318,6 +325,137 @@ switch (mode) {
     show({ closed: closeOpenQuestions({ sessionId: flags.session || null, project: flags.project || null, reason: flags.reason || "superseded (human replied directly in the session)" }) });
     break;
   }
+  case "timeline": {
+    // session timeline: every turn = one card (what you asked / what the agent did)
+    const flags = {};
+    const args = [];
+    for (let i = 0; i < rest.length; i++) {
+      const a = rest[i];
+      if (a === "--limit") flags.limit = Number(rest[++i]);
+      else if (a === "--project") flags.project = rest[++i];
+      else if (a === "--session") flags.session = rest[++i];
+      else if (a === "--summarize") flags.summarize = true;
+      else if (a === "--force") flags.force = true;
+      else if (a === "--json") flags.json = true;
+      else if (["index", "status", "show", "sync", "turn", "summarize", "fork"].includes(a) && !flags.sub) flags.sub = a;
+      else args.push(a);
+    }
+    const sub = flags.sub || "status";
+    const cfgTL = loadConfig();
+    if (sub === "index") {
+      const { indexAll } = await import("./lib/timeline.mjs");
+      const r = await indexAll({
+        cfg: cfgTL,
+        summarize: flags.summarize !== false && cfgTL.timeline?.summarize !== false,
+        limit: flags.limit || 0,
+        force: !!flags.force,
+        onProgress: (d, t, info) => console.error(`  [${d}/${t}] ${info.project}/${String(info.sessionId).slice(0, 8)} ${info.turns} turns`),
+      });
+      const { syncCards } = await import("./lib/timeline.mjs");
+      syncCards(cfgTL);
+      show(r);
+      break;
+    }
+    if (sub === "sync") {
+      const { syncCards } = await import("./lib/timeline.mjs");
+      show({ cards: syncCards(cfgTL) });
+      break;
+    }
+    if (sub === "turn") {
+      // record one live turn (used by the timeline extension; also handy for tests)
+      // the payload (turn content) arrives on stdin, never in argv
+      const fromStdin = !args[0] || args[0] === "-";
+      const payload = fromStdin ? JSON.parse(fs.readFileSync(0, "utf8")) : JSON.parse(args[0]);
+      const { recordLiveTurn } = await import("./lib/timeline.mjs");
+      show(recordLiveTurn(payload));
+      break;
+    }
+    if (sub === "fork") {
+      const { markFork } = await import("./lib/timeline.mjs");
+      show(markFork(args[0] || flags.session, { at: new Date().toISOString(), note: flags.note || "branched in Pi" }));
+      break;
+    }
+    if (sub === "summarize") {
+      // summarize ONE recorded turn with Pi's own model (cached by content hash)
+      const { readTL, summarizeTurn, writeTL } = await import("./lib/timeline.mjs");
+      const sidArg = args[0] || flags.session;
+      const ti = Number(args[1] ?? 0);
+      if (!sidArg) {
+        console.error("usage: cli.mjs timeline summarize <sessionId> [turnIndex]");
+        process.exit(1);
+      }
+      const tl = readTL();
+      const turn = (tl.turns[sidArg] || [])[ti];
+      if (!turn) {
+        show({ ok: false, error: `no turn ${ti} in session ${sidArg}` });
+        break;
+      }
+      const sum = await summarizeTurn(turn, cfgTL);
+      const tl2 = readTL();
+      if (tl2.turns[sidArg]?.[ti]) tl2.turns[sidArg][ti].summary = sum;
+      writeTL(tl2);
+      show({ ok: true, sessionId: sidArg, turn: ti, summary: sum });
+      break;
+    }
+    if (sub === "show") {
+      const { sessionTimeline } = await import("./lib/timeline.mjs");
+      const sid = args[0] || flags.session;
+      if (!sid) {
+        console.error("usage: cli.mjs timeline show <sessionId>");
+        process.exit(1);
+      }
+      show(sessionTimeline(sid, cfgTL));
+      break;
+    }
+    const { overview, liveSessions } = await import("./lib/timeline.mjs");
+    const ov = overview();
+    ov.live = liveSessions().filter((l) => l.alive);
+    if (flags.project) ov.projects = ov.projects.filter((p) => p.project === flags.project);
+    show(ov);
+    break;
+  }
+  case "thread": {
+    // cards are THREADS: reply #1 answers, replies #2+ append. list / show / close.
+    const flags = {};
+    const ids = [];
+    for (let i = 0; i < rest.length; i++) {
+      const a = rest[i];
+      if (a === "--session") flags.session = rest[++i];
+      else if (a === "--project") flags.project = rest[++i];
+      else if (a === "--reason") flags.reason = rest[++i];
+      else if (/^q[a-z0-9]+$/i.test(a)) ids.push(a);
+      else if (!flags.sub && ["list", "show", "close"].includes(a)) flags.sub = a;
+    }
+    const sub = flags.sub || "list";
+    const base = baseUrl(loadConfig());
+    if (sub === "show" || ids.length) {
+      const out = ids.length ? ids : [flags.qid].filter(Boolean);
+      show({ threads: out.map((id) => { const q = getQuestion(id); return q ? { ...q, link: questionLink(q, base), replies: repliesFor(id) } : { id, missing: true }; }) });
+      break;
+    }
+    if (sub === "close") {
+      const closed = [];
+      if (flags.session || flags.project) {
+        // open threads AND still-unanswered cards: "close" means stop the reminders
+        for (const q of [...openThreads(), ...inboxPending()]) {
+          if (flags.session && q.sessionId !== flags.session) continue;
+          if (flags.project && q.project !== flags.project) continue;
+          if (closeQuestion(q.id, flags.reason || "closed by the human (pi-notify-smart close)")) closed.push(q.id);
+        }
+      }
+      show({ closed, stillOpen: openThreads().length });
+      break;
+    }
+    // list: answered threads (open for appends) + unanswered cards awaiting a first reply
+    const threads = openThreads()
+      .filter((q) => (!flags.session || q.sessionId === flags.session) && (!flags.project || q.project === flags.project))
+      .map((q) => ({ id: q.id, kind: q.kind, project: q.project, sessionId: q.sessionId, replyCount: q.replyCount || 0, expires: q.expires, link: questionLink(q, base), replies: repliesFor(q.id).map((r) => ({ seq: r.seq, mode: r.mode, source: r.source, at: r.at, answer: r.answer })) }));
+    const awaiting = inboxPending()
+      .filter((q) => (!flags.session || q.sessionId === flags.session) && (!flags.project || q.project === flags.project))
+      .map((q) => ({ id: q.id, kind: q.kind, project: q.project, sessionId: q.sessionId, unanswered: true, expires: q.expires }));
+    show({ threads, awaiting, answered: threads.length, note: "answering the same card again APPENDS a requirement; '#close' or `thread close` ends the thread" });
+    break;
+  }
   case "remind": {
     const flags = {};
     for (let i = 0; i < rest.length; i++) {
@@ -365,7 +503,12 @@ switch (mode) {
     const mine = flags.session ? unrepliedFor(flags.session) : [];
     const unowned = unrepliedUnowned().filter((r) => (r.project || "") === (flags.project || ""));
     const seen = new Set();
-    const list = [...mine, ...unowned].filter((r) => !seen.has(r.id) && seen.add(r.id));
+    const list = [...mine, ...unowned]
+      .filter((r) => !seen.has(r.id) && seen.add(r.id))
+      .map((r) => {
+        const q = getQuestion(r.questionId);
+        return { ...r, seq: r.seq || 1, mode: r.mode || (r.seq ? "" : "answer"), threadExpires: q?.expires || null };
+      });
     if (flags.claim && list.length) claimReplies(list.map((r) => r.id));
     show(list);
     break;

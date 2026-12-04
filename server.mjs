@@ -52,7 +52,7 @@ function out(obj, pngPath) {
 }
 
 server.registerTool(
-  "pi_notify",
+  "psmart_notify",
   {
     title: "Notify task completion (LLM judgement + email/SMS)",
     description:
@@ -68,7 +68,7 @@ server.registerTool(
 );
 
 server.registerTool(
-  "pi_judge_only",
+  "psmart_judge_only",
   {
     title: "Judge without sending anything",
     description: "Same LLM judgement + generated card, but NO email/SMS. Useful to test the decision threshold.",
@@ -81,7 +81,7 @@ server.registerTool(
 );
 
 server.registerTool(
-  "pi_channel_test",
+  "psmart_channel_test",
   {
     title: "Test the email/SMS channels",
     description: "Sends a test message on a channel (sms|email|both) and reports the Free HTTP code / the SMTP response.",
@@ -97,7 +97,7 @@ server.registerTool(
     if (channel !== "email") res.sms = await sendSms(txt, cfg);
     if (channel !== "sms")
       res.email = await sendEmail(
-        { subject: "[pi-notify] email channel test", html: `<pre>${txt}</pre>`, text: txt },
+        { subject: "[pi-notify-smart] email channel test", html: `<pre>${txt}</pre>`, text: txt },
         cfg,
       );
     return out(res);
@@ -105,12 +105,12 @@ server.registerTool(
 );
 
 server.registerTool(
-  "pi_ask",
+  "psmart_ask",
   {
     title: "Ask the human for a decision (email/SMS buttons)",
     description:
       "Sends a question to the human: an email with a one-click reply button and a free-text area (plus a Free SMS with a link when enabled). " +
-      "The answer is stored locally; read it with pi_get_reply (or the extension injects it back into the Pi session). " +
+      "The answer is stored locally; read it with psmart_get_reply (or the extension injects it back into the Pi session). " +
       "Use this when you are blocked and need a choice / a piece of information.",
     inputSchema: {
       project: z.string(),
@@ -130,7 +130,7 @@ server.registerTool(
 );
 
 server.registerTool(
-  "pi_pending",
+  "psmart_pending",
   {
     title: "Pending questions + replies not read yet",
     description: "Lists the questions sent to the human that are still open, and the replies received but not injected.",
@@ -144,7 +144,7 @@ server.registerTool(
 );
 
 server.registerTool(
-  "pi_check_email",
+  "psmart_check_email",
   {
     title: "Re-read the mailbox (email replies)",
     description:
@@ -156,7 +156,7 @@ server.registerTool(
 );
 
 server.registerTool(
-  "pi_get_reply",
+  "psmart_get_reply",
   {
     title: "Fetch the human's reply",
     description:

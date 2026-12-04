@@ -104,6 +104,7 @@ fs.copyFileSync(path.join(ROOT, "config.json"), CFG);
 const EXT_PKG = path.join(ROOT, "extensions", "pi-notify-auto.mjs");
 const EXT = fs.existsSync(EXT_PKG) ? EXT_PKG : path.join(os.homedir(), ".pi", "agent", "extensions", "pi-notify-auto", "index.mjs");
 const mod = await import(EXT);
+const CMD = "pi-notify-smart";
 let cmds = {};
 let handlers = {};
 let sent = [];
@@ -129,54 +130,61 @@ const ctx = {
 };
 const run = async (arg) => {
   uiLog.length = 0;
-  await cmds.notify.handler(arg.replace(/^\/notify\s*/, ""), ctx);
+  await cmds[CMD].handler(arg.replace(/^\/(pi-notify-smart|notify)\s*/, ""), ctx);
   return uiLog;
 };
-ok(typeof cmds.notify === "object" && typeof cmds.notify.handler === "function", "/notify enregistre");
+ok(typeof cmds[CMD] === "object" && typeof cmds[CMD].handler === "function", "/notify enregistre");
 
-let out = await run("/notify status");
+let out = await run("/pi-notify-smart status");
 ok(/-> nobody/.test(out[0].m) && /global/.test(out[0].m), "/notify status: nobody", out[0].m);
-out = await run("/notify alice@example.com,bob@example.com");
+out = await run("/pi-notify-smart alice@example.com,bob@example.com");
 s = status();
 ok(s.scope === "session" && s.receivers.length === 2, "/notify <emails> = session level", JSON.stringify(s.receivers));
-out = await run("/notify stop");
+out = await run("/pi-notify-smart stop");
 ok(status().muted === true, "/notify stop mutes the session");
-out = await run("/notify project carol@example.com");
+out = await run("/pi-notify-smart project carol@example.com");
 ok(status(["--session", "autre"]).scope === "project", "/notify project <emails>");
-out = await run("/notify global dan@example.com");
+out = await run("/pi-notify-smart global dan@example.com");
 ok(status(["--session", "zzz", "--project", "qqq"]).scope === "global", "/notify global <emails>");
-out = await run("/notify project stop");
+out = await run("/pi-notify-smart project stop");
 ok(status(["--session", "autre"]).notify === false, "/notify project stop");
 answers.push("smtp.gmail.com", "587", "agent.these@gmail.com", "gmail-these", "un-secret", "true", "imap.gmail.com", "993", "agent.these@gmail.com", "INBOX", "un-secret-imap");
-out = await run("/notify set-sender these@a.com --with-creds"); // adresse != smtp.user -> doit etre refusee
+out = await run("/pi-notify-smart set-sender these@a.com --with-creds"); // adresse != smtp.user -> doit etre refusee
 const refused = out.some((x) => x.k === "error");
 const rawAcc = JSON.parse(fs.readFileSync(CFG, "utf8")).email.accounts?.["gmail-these"];
 ok(refused && (!rawAcc?.from || true), "set-sender interactif refuse l'emetteur sans droits");
 answers.push("smtp.gmail.com", "587", "agent.these@gmail.com", "gmail-these", "un-secret", "false");
 // the extension must refuse before creating anything if the account lacks the rights
-out = await run("/notify set-sender agent.these@gmail.com --with-creds");
+out = await run("/pi-notify-smart set-sender agent.these@gmail.com --with-creds");
 ok(out.some((x) => /sender \[session\]/.test(x.m) && /password saved/.test(x.m)), "/notify set-sender (interactive prompt) accepts the right sender", JSON.stringify(out));
 ok(JSON.stringify(cli(["prefs", "accounts"])).includes("agent.these@gmail.com"), "account registered (name + visible user)");
-out = await run("/notify accounts");
+out = await run("/pi-notify-smart accounts");
 ok(/smtp=agent.these@gmail.com/.test(out[0].m), "/notify accounts lists the accounts");
-await run("/notify a@x.com,b@x.com");
-out = await run("/notify stop b@x.com");
+await run("/pi-notify-smart a@x.com,b@x.com");
+out = await run("/pi-notify-smart stop b@x.com");
 s = status();
 ok(s.receivers.join(",") === "a@x.com" && s.notify, "/notify stop <email> removes only that address", JSON.stringify(s.receivers));
-out = await run("/notify stop a@x.com");
+out = await run("/pi-notify-smart stop a@x.com");
 s = status();
 ok(s.muted === true && s.notify === false, "/notify stop <last address> mutes the session", JSON.stringify({ r: s.receivers, m: s.muted }));
 await cli(["prefs", "unset", "--level", "session", "--key", SID]);
-out = await run("/notify bidule");
-ok(/unknown rule/.test(out[0].m) && /\/notify/.test(out[0].m), "invalid entry -> help");
-const compl = cmds.notify.getArgumentCompletions("st");
+out = await run("/pi-notify-smart bidule");
+ok(/unknown rule/.test(out[0].m) && /\/pi-notify-smart/.test(out[0].m), "invalid entry -> help");
+ok(typeof cmds.notify === "object" && typeof cmds.notify.handler === "function", "the deprecated /notify alias still exists");
+{
+  uiLog.length = 0;
+  await cmds.notify.handler("status", ctx);
+  ok(uiLog.some((x) => /deprecated, use `.?\/pi-notify-smart/.test(x.m)), "/notify prints the deprecation notice", uiLog.map((x) => x.m).join(" | ").slice(0, 160));
+  ok(uiLog.some((x) => /pi-notify-smart \[/.test(x.m)), "/notify still runs the same handler", uiLog.map((x) => x.m).join(" | ").slice(0, 160));
+}
+const compl = cmds[CMD].getArgumentCompletions("st");
 ok(Array.isArray(compl) && compl.some((c) => c.value === "status"), "sub-command auto-completion");
 
 // sender with a display name + a NO-DIALOG path (--pass-file), usable in any UI
 {
   const pf = path.join(SANDBOX, "app-pass.txt");
   fs.writeFileSync(pf, "app-pass-abc\n");
-  out = await run("/notify set-sender My Agent <agent.these@gmail.com> --account agent-disp --pass-file " + pf + " --smtp-host smtp.gmail.com --smtp-port 465 --smtp-secure true --smtp-user agent.these@gmail.com");
+  out = await run("/pi-notify-smart set-sender My Agent <agent.these@gmail.com> --account agent-disp --pass-file " + pf + " --smtp-host smtp.gmail.com --smtp-port 465 --smtp-secure true --smtp-user agent.these@gmail.com");
   ok(out.some((x) => /sender \[session\]/.test(x.m) && /agent-disp/.test(x.m)), "/notify set-sender \"My Agent <a@b>\" --pass-file works with no dialog", JSON.stringify(out));
   const c = JSON.parse(fs.readFileSync(CFG, "utf8")).email;
   const sess = c.sessions[SID];
@@ -217,17 +225,17 @@ console.log("\n== notification intensity (light / medium / heavy / off) ==");
 console.log("\n== extension /notify auto command ==");
 {
   await cli(["prefs", "set", "--level", "session", "--key", SID, "--to", "alice@example.com", "--project", PROJ, "--cwd", "/x/" + PROJ]);
-  out = await run("/notify heavy");
+  out = await run("/pi-notify-smart heavy");
   ok(out.some((x) => /intensity \[session\] = heavy/.test(x.m)), "/notify heavy sets the session intensity", JSON.stringify(out));
-  out = await run("/notify status");
+  out = await run("/pi-notify-smart status");
   ok(out.some((x) => /intensity: heavy/.test(x.m)), "/notify status shows the intensity", JSON.stringify(out));
-  out = await run("/notify auto off");
+  out = await run("/pi-notify-smart auto off");
   ok(out.some((x) => /intensity \[session\] = off/.test(x.m)), "/notify auto off = no automatic notification", JSON.stringify(out));
-  await run("/notify auto unset");
-  out = await run("/notify light --project");
+  await run("/pi-notify-smart auto unset");
+  out = await run("/pi-notify-smart light --project");
   ok(out.some((x) => /intensity \[project\] = light/.test(x.m)), "/notify light --project sets the project", JSON.stringify(out));
-  out = await run("/notify status");
-  out = await run("/notify status");
+  out = await run("/pi-notify-smart status");
+  out = await run("/pi-notify-smart status");
   ok(out.some((x) => /intensity: light.*level project/.test(x.m)), "the project intensity applies when the session declares none", JSON.stringify(out));
   cli(["prefs", "unset", "--level", "project", "--key", PROJ]);
 }
