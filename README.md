@@ -52,7 +52,7 @@ Everything about mailboxes, app passwords and where secrets live: **[docs/SETUP-
 Routing (who is notified), the sender and the mailboxes have **one store**. Read or change them from
 whichever is convenient — they always agree:
 
-1. **slash** — `/pi-notify-smart setup`, `status`, `set-sender`, `auto`, `test` (works in pi-web too);
+1. **slash** — `/pi-notify-smart setup` (global default), `status`, `add` / `remove`, `set-sender`, `auto`, `test` (works in pi-web too);
 2. **settings page** — `http://<lan>:8790/settings`: three levels, senders, accounts, live sessions;
 3. **CLI / MCP env** — `pi-notify-smart prefs …`, or the `PI_NOTIFY_*` environment of a pi-web
    *Settings → MCP* row (strict opt-in: `PI_NOTIFY_DEFAULT_TO` alone is only a suggestion,
@@ -66,11 +66,19 @@ whichever is convenient — they always agree:
 LLM call is spent). `stop` mutes a level explicitly instead of falling through.
 
 ```
+/pi-notify-smart setup                    ONCE: sender + SMTP/IMAP rights + default receivers → GLOBAL
 /pi-notify-smart me@gmail.com             this session
-/pi-notify-smart project me@gmail.com     this project
-/pi-notify-smart global  me@gmail.com     everything else
-/pi-notify-smart stop | unset             mute this session · remove its rule
+/pi-notify-smart add a@x.com              add a receiver, this session
+/pi-notify-smart add project a@x.com      ... the whole project
+/pi-notify-smart add-receiver global a@x.com  ... all of Pi
+/pi-notify-smart remove a@x.com           remove one address (this session; remove-receiver <level> to choose)
+/pi-notify-smart global  a@x.com          everything else
+/pi-notify-smart stop | unset             mute this session · remove its rule (stop global = mute global)
 ```
+
+Everything typed inside a session concerns **that session** — except `setup`, which always writes the
+**global default**, and any command where you name the level (`global` / `project` / `session`). So you
+configure the mailboxes **once**, then only add or remove receivers.
 
 **Intensity** is orthogonal (per level, same precedence): `auto light` (turns ≥ 3 min) · `medium`
 (≥ 90 s and ≥ 3 tool calls) · `heavy` (every completed turn) · `off` (never automatic, `/pi-notify-smart test` still works).

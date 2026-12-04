@@ -137,6 +137,15 @@ const q4 = newQuestion({ project: "webdemo", question: "another card", ttlMinute
 recordReply(q4.id, q4.token, "go", "email");
 const tc = cli(["thread", "close", "--session", "sid-4", "--project", "webdemo"]);
 ok(tc.closed?.includes(q4.id), "thread close closes the session's open thread", JSON.stringify(tc).slice(0, 160));
+// regression: `thread close <qid>` used to be swallowed by the `show` branch and closed nothing,
+// so the reminder emails kept going for a card the human had already closed.
+const q5 = newQuestion({ project: "webdemo", question: "unanswered card to close by id", ttlMinutes: 60, sessionId: "sid-5", route: ROUTE, kind: "done" });
+const tc2 = cli(["thread", "close", q5.id]);
+ok(tc2.ok && (tc2.closed || []).includes(q5.id), "thread close <qid> closes that card by id", JSON.stringify(tc2).slice(0, 200));
+ok(!pendingQuestions().some((x) => x.id === q5.id), "closing by id stops the reminders (no longer pending)");
+ok(!!getQuestion(q5.id).closedAt, "the card keeps a closedAt stamp");
+const tc3 = cli(["thread", "close"]);
+ok(tc3.ok === false && /no scope/.test(tc3.error || ""), "thread close with no id and no scope says so instead of staying silent", JSON.stringify(tc3).slice(0, 160));
 const rp = cli(["replies", "--session", "sid-3", "--project", "webdemo"]);
 ok(rp.every((r) => typeof r.seq === "number" && r.mode), "cli replies carry seq + mode + thread TTL", JSON.stringify(rp[0] || {}).slice(0, 200));
 

@@ -433,22 +433,28 @@ switch (mode) {
     }
     const sub = flags.sub || "list";
     const base = baseUrl(loadConfig());
-    if (sub === "show" || ids.length) {
-      const out = ids.length ? ids : [flags.qid].filter(Boolean);
-      show({ threads: out.map((id) => { const q = getQuestion(id); return q ? { ...q, link: questionLink(q, base), replies: repliesFor(id) } : { id, missing: true }; }) });
-      break;
-    }
     if (sub === "close") {
       const closed = [];
+      // 1) explicit card id(s): `thread close qxxxx`  (bare qid used to be swallowed by `show`)
+      for (const id of ids) if (closeQuestion(id, flags.reason || "closed by the human (pi-notify-smart close)")) closed.push(id);
+      // 2) open threads AND still-unanswered cards of a session / project
       if (flags.session || flags.project) {
-        // open threads AND still-unanswered cards: "close" means stop the reminders
         for (const q of [...openThreads(), ...inboxPending()]) {
           if (flags.session && q.sessionId !== flags.session) continue;
           if (flags.project && q.project !== flags.project) continue;
           if (closeQuestion(q.id, flags.reason || "closed by the human (pi-notify-smart close)")) closed.push(q.id);
         }
       }
-      show({ closed, stillOpen: openThreads().length });
+      if (!closed.length && !ids.length && !flags.session && !flags.project) {
+        show({ ok: false, error: "thread close <qid> | --session <sid> | --project <name>  (no scope: nothing was closed)" });
+        break;
+      }
+      show({ ok: true, closed, stillOpen: openThreads().length + inboxPending().length });
+      break;
+    }
+    if (sub === "show" || ids.length) {
+      const out = ids.length ? ids : [flags.qid].filter(Boolean);
+      show({ threads: out.map((id) => { const q = getQuestion(id); return q ? { ...q, link: questionLink(q, base), replies: repliesFor(id) } : { id, missing: true }; }) });
       break;
     }
     // list: answered threads (open for appends) + unanswered cards awaiting a first reply

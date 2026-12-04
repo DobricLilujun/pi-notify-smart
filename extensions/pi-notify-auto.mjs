@@ -40,7 +40,7 @@ const CLI =
   (fs.existsSync(path.join(HOME_PKG, "cli.mjs")) ? path.join(HOME_PKG, "cli.mjs") : path.join(os.homedir(), "pi-notify", "cli.mjs"));
 const NODE = process.env.PI_NOTIFY_NODE || process.execPath;
 const DEBUG = process.env.PI_NOTIFY_DEBUG_LOG || path.join(os.homedir(), ".pi", "agent", "extensions", "pi-notify-auto", "debug.log");
-const VERSION = "pkg-1.3.0";
+const VERSION = "pkg-1.3.1";
 
 const dbg = (m) => {
   try {
@@ -138,9 +138,12 @@ function flagsOf(tokens) {
 }
 
 const HELP = [
+  "/pi-notify-smart setup                        guided setup of the DEFAULT (global level): sender, SMTP/IMAP rights, receivers",
   "/pi-notify-smart                       state of this session (who is notified, sender, mailbox, intensity)",
   "/pi-notify-smart a@x.com[,b@x.com]     notify these addresses (this session)",
-  "/pi-notify-smart stop [a@x.com]        stop notifying / remove an address",
+  "/pi-notify-smart add <emails>          add receivers to THIS session (add-receiver global|project|session <emails> to choose the level)",
+  "/pi-notify-smart remove <email>        remove one receiver (remove-receiver global|project|session <email>)",
+  "/pi-notify-smart stop [a@x.com]        stop notifying / remove an address (stop global = mute the global level)",
   "/pi-notify-smart unset                 delete this session rule (falls back to project/global)",
   "/pi-notify-smart project <emails>      the whole project   (/pi-notify-smart project stop)",
   "/pi-notify-smart global <emails>       all of Pi           (/pi-notify-smart global stop)",
@@ -150,6 +153,7 @@ const HELP = [
   "/pi-notify-smart set-sender <email> [--session|--project|--global] [--account name]  sender + mailbox rights",
   "/pi-notify-smart accounts              sender accounts",
   "/pi-notify-smart test                  send a test notification now",
+  "level rule: everything typed in a session concerns THIS session, except setup (global default) and an explicit global|project|session word",
   "replying again to the same card = APPEND a requirement (thread open 2h, refreshed by each reply; '#close' ends it)",
 ];
 
@@ -392,11 +396,17 @@ export default function (pi) {
 
   const CMD = "pi-notify-smart";
   const CMD_DEF = {
-    description: "Notification settings of THIS level: /pi-notify-smart setup | <email> | status | thread | close | stop | project <emails> | global <emails> | auto <mode> | set-sender <email> | test",
+    description: "Notifications: setup (global default) | <email> | add | remove | status | thread | close | stop | auto <mode> | set-sender | test — session level unless global|project|session is given",
     getArgumentCompletions: (prefix) => {
-      const words = ["setup", "status", "thread", "close", "stop", "unset", "add", "remove", "project", "global", "auto", "light", "medium", "heavy", "off", "set-sender", "accounts", "test", "help"];
+      const words = ["setup", "status", "thread", "close", "stop", "unset", "add", "remove", "add-receiver", "remove-receiver", "project", "global", "session", "auto", "light", "medium", "heavy", "off", "set-sender", "accounts", "test", "help"];
       const p = String(prefix || "");
-      const hits = words.filter((w) => w.startsWith(p.split(/\s/)[0] || ""));
+      const parts = p.split(/\s+/);
+      // second word of a receiver command: the level
+      if (parts.length === 2 && ["add", "remove", "add-receiver", "remove-receiver", "stop", "unset", "auto"].includes(parts[0].toLowerCase())) {
+        const lvl = ["global", "project", "session"].filter((w) => w.startsWith(parts[1] || ""));
+        return lvl.length ? lvl.map((v) => ({ value: `${parts[0]} ${v}`, label: `${parts[0]} ${v}` })) : null;
+      }
+      const hits = words.filter((w) => w.startsWith(parts[0] || ""));
       if (!hits.length) return null;
       return hits.map((v) => ({ value: v, label: v }));
     },
@@ -437,16 +447,19 @@ export default function (pi) {
         say(statusText(s), s?.notify ? "info" : "warning");
         return;
       }
-      // /pi-notify-smart setup  -> guided configuration (sender + rights + receivers), 3 minutes
+      // /pi-notify-smart setup  -> guided configuration of the DEFAULT: level GLOBAL
+      // (sender + SMTP/IMAP rights + receivers). --session / --project <name> scope it elsewhere.
       if (first === "setup" || first === "wizard") {
-        const level = levelFromFlags({ global: f.global, project: f.project, session: f.session }, "session");
+        const level0 = levelFromFlags({ global: f.global, project: typeof f.project === "string" ? f.project : undefined, session: f.session }, "setup");
+        // setup configures the DEFAULT (global) unless the human explicitly scopes it
+        const level = level0 === "session" && !f.session ? "global" : level0;
         const key = level === "session" ? sid : level === "project" ? (typeof f.project === "string" ? f.project : projectId()) : null;
         const st = await refreshStatus();
         const cur = st?.sender || "";
-        say(`pi-notify-smart setup (3 minutes): 1) which mailbox SENDS 2) its SMTP/IMAP rights 3) who RECEIVES.
+        say(`pi-notify-smart setup (3 minutes, writes the DEFAULT for ${level === "global" ? "all of Pi" : `the ${level} level`}): 1) which mailbox SENDS 2) its SMTP/IMAP rights 3) who RECEIVES.
 Current: ${cur || "no sender"} | receivers: ${st?.notify ? (st.receivers || []).join(", ") : "nobody"}.
 Passwords are typed into a dialog then stored in a 0600 file (never in argv, never shown back).
-If your UI shows no dialog, use: /pi-notify-smart set-sender <you@gmail.com> --pass-file ~/pass.txt`, "info");
+Scope it elsewhere with --session or --project <name>. If your UI shows no dialog, use: /pi-notify-smart set-sender <you@gmail.com> --pass-file ~/pass.txt`, "info");
         const from = (f._ && f._[0]) || (await ask("Sending mailbox (the address notifications come FROM):", (cur.match(/<([^>]+)>/) || [])[1] || "")) || "";
         if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(from)) {
           say(`setup stopped: "${from}" is not a valid address`, "warning");
@@ -714,11 +727,20 @@ light: long turns only | medium: default | heavy: every completed turn | off: ne
         else if (a === "unset") sub = "unset";
         else if (a === "live" || a === "on") sub = "live";
         else f._ = tokens.slice(1);
-      } else if (["stop", "unset", "add", "remove", "live", "on", "off", "mute"].includes(first)) {
-        sub = first === "off" || first === "mute" ? "stop" : first === "on" ? "live" : first;
-        level = levelFromFlags(f, first);
+      } else if (["stop", "unset", "add", "add-receiver", "remove", "remove-receiver", "live", "on", "off", "mute"].includes(first)) {
+        sub = first === "off" || first === "mute" ? "stop" : first === "on" ? "live" : first === "add-receiver" ? "add" : first === "remove-receiver" ? "remove" : first;
+        // in a session, everything concerns THIS session unless the human names a level:
+        //   /pi-notify-smart add global a@x.com   ·   /pi-notify-smart remove project a@x.com   ·   --global/--project/--session
+        const rest = tokens.slice(1);
+        const word = String(rest[0] || "").toLowerCase();
+        let named = null;
+        if (["global", "project", "session"].includes(word)) {
+          named = word;
+          rest.shift();
+        }
+        level = named || levelFromFlags(f, first);
         key = level === "session" ? sid : level === "project" ? (typeof f.project === "string" ? f.project : projectId()) : null;
-        f._ = tokens.slice(1);
+        f._ = rest;
       } else if (isEmailish(tokens.join(" "))) {
         sub = "set";
         f._ = tokens;

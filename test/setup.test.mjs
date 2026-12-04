@@ -96,7 +96,7 @@ const out = await run("/pi-notify-smart setup");
 const joined = out.join("\n");
 ok(/setup done/.test(joined), "the wizard completes", joined.slice(0, 240));
 ok(/sender: me@example.org via account org-mail/.test(joined), "sender + account reported", joined.slice(0, 200));
-ok(/receivers \[session\]: me@example.org, boss@example.org/.test(joined), "receivers written at the SESSION level", joined.slice(0, 300));
+ok(/receivers \[global\]: me@example.org, boss@example.org/.test(joined), "setup writes the GLOBAL default (not a session rule)", joined.slice(0, 300));
 ok(/test notification: not delivered/.test(joined), "the built-in test respects email.enabled=false (nothing sent)", joined.slice(-260));
 
 const cfg = loadConfig();
@@ -114,8 +114,10 @@ ok(files.some((f) => /org-mail\.smtp\.txt$/.test(f)) && files.some((f) => /org-m
 ok(files.every((f) => (fs.statSync(path.join(sec, f)).mode & 0o777) === 0o600), "secret files are 0600", JSON.stringify(files.map((f) => (fs.statSync(path.join(sec, f)).mode & 0o777).toString(8))));
 
 const r = resolveRoute(cfg, "setupproj", "sid-setup");
-ok(r.notify && r.scope === "session" && r.to.length === 2, "routing effective for this session", JSON.stringify({ scope: r.scope, to: r.to }));
-ok(r.fromAddr === "me@example.org" && r.account === "org-mail", "the session sends with its own account", JSON.stringify({ from: r.from, account: r.account }));
+ok(r.notify && r.scope === "global" && r.to.length === 2, "one GLOBAL default covers every session, no per-session setup needed", JSON.stringify({ scope: r.scope, to: r.to }));
+ok(!cfg.email.sessions?.["sid-setup"], "setup did NOT create a session rule", JSON.stringify(cfg.email.sessions));
+ok(!cfg.email.projects?.setupproj, "setup did NOT create a project rule", JSON.stringify(cfg.email.projects));
+ok(r.fromAddr === "me@example.org" && r.account === "org-mail", "the default sender/account comes from the global level", JSON.stringify({ from: r.from, account: r.account }));
 ok(r.imap?.enabled && r.imap.user === "me@example.org", "replies will be read from that mailbox", JSON.stringify(r.imap && { host: r.imap.host, user: r.imap.user }));
 
 console.log("\n== anti-spoofing: a level cannot send with a mailbox it does not own ==");

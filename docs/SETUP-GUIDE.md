@@ -64,9 +64,17 @@ places that all use one store**. Configure it once, see it everywhere.
 | **CLI / MCP env** (`pi-notify-smart prefs …`, `PI_NOTIFY_*`) | systemd, containers, pi-web's *Settings → MCP* row | `prefs set-sender …` |
 
 ```bash
-/pi-notify-smart setup                      # 3 questions: sender, rights, receivers
-/pi-notify-smart setup --global             # the same, for the global level
+/pi-notify-smart setup                      # 3 questions: sender, rights, receivers → GLOBAL default
+/pi-notify-smart setup --session            # same wizard, scoped to this session instead
+/pi-notify-smart add boss@x.com             # add a receiver: this session by default
+/pi-notify-smart add-receiver global boss@x.com    # … or project / session, named explicitly
+/pi-notify-smart remove boss@x.com          # remove one address (remove-receiver <level> … to choose)
 ```
+
+**One rule to remember:** anything typed inside a session changes **that session** — except `setup`,
+which always writes the **global default**, and any command where you name the level
+(`global` / `project` / `session`). You configure the mailboxes once, afterwards you only add or remove
+receivers.
 
 ```bash
 pi-notify-smart prefs set-sender --level global \
@@ -82,12 +90,25 @@ pi-notify-smart prefs status --project my-app --session <sid>
 
 `session` > `project` > `global`, most specific wins; no rule at any level means **nobody** is notified.
 
+```bash
+session > project > global, most specific wins
 ```
-/pi-notify-smart me@gmail.com            this session only
-/pi-notify-smart project me@gmail.com    every session of this project
-/pi-notify-smart global  me@gmail.com    everything that has no tighter rule
-/pi-notify-smart stop                    this session is explicitly muted (no fallthrough)
-/pi-notify-smart unset                   remove the session rule again
+
+1. this **session** (session id),
+2. else this **project** (directory name, or `PI_NOTIFY_PROJECT`),
+3. else the **global** default — the level `setup` writes,
+4. else nobody is notified: no email, and no LLM call is spent.
+
+```
+/pi-notify-smart me@gmail.com                   this session only
+/pi-notify-smart add me@gmail.com               idem (add = add to the list, don't replace it)
+/pi-notify-smart project me@gmail.com           every session of this project
+/pi-notify-smart add project me@gmail.com       same, word form
+/pi-notify-smart add-receiver global me@gmail.com  everything that has no tighter rule
+/pi-notify-smart remove me@gmail.com            drop one address, this session
+/pi-notify-smart stop                           this session is explicitly muted (no fallthrough)
+/pi-notify-smart stop global                    mute the global default instead
+/pi-notify-smart unset                          remove the session rule again (falls back up)
 ```
 
 Intensity (independent of *who*, decides *how often*):

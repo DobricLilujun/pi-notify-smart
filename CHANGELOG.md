@@ -1,5 +1,18 @@
 # Changelog pi-notify-smart
 
+## 1.3.1 - 2026-12-04
+
+- **Set up once, not per session**: `/pi-notify-smart setup` now writes the **global default**
+  (sending mailbox, SMTP/IMAP rights, receivers) instead of a session rule. `--session` or
+  `--project <name>` still scope the wizard elsewhere. Nothing else has to be configured per session
+  or per project.
+- **Add / remove receivers at any level**: `/pi-notify-smart add <emails>`, `add project <emails>`,
+  `add-receiver global <emails>`, `remove <email>`, `remove-receiver global <email>` (aliases
+  `add-receiver` / `remove-receiver`). The slash menu completes the level word. Anything typed inside a
+  session remains session-scoped unless a level (`global` / `project` / `session`) is named.
+- **`pi-notify-smart prefs add|remove --level global|project|session`** documented in README and
+  `docs/SETUP-GUIDE.md` with the "configure once globally, then add/remove receivers" model.
+
 ## 1.3.0 - 2026-12-04
 
 - **Rename**: the package, the slash command, the bin, the MCP server and its tools are now

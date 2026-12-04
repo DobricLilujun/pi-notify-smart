@@ -148,6 +148,23 @@ out = await run("/pi-notify-smart global dan@example.com");
 ok(status(["--session", "zzz", "--project", "qqq"]).scope === "global", "/notify global <emails>");
 out = await run("/pi-notify-smart project stop");
 ok(status(["--session", "autre"]).notify === false, "/notify project stop");
+
+// level words: typed in a session = THIS session, unless global|project|session is named
+const rawCfg = () => JSON.parse(fs.readFileSync(CFG, "utf8"));
+await run("/pi-notify-smart add erin@example.com");
+ok((rawCfg().email.sessions[SID]?.to || []).includes("erin@example.com"), "/pi-notify-smart add <email> writes THIS session", JSON.stringify(rawCfg().email.sessions[SID]?.to));
+await run("/pi-notify-smart add-receiver global erin@example.com");
+ok((rawCfg().email.global?.to || []).includes("erin@example.com"), "/pi-notify-smart add-receiver global <email> writes the global level", JSON.stringify(rawCfg().email.global?.to));
+ok(!(rawCfg().email.sessions[SID]?.to || []).includes("frank@example.com"), "(sanity) session untouched by the global word");
+out = await run("/pi-notify-smart remove-receiver global erin@example.com");
+ok(!(rawCfg().email.global?.to || []).includes("erin@example.com"), "/pi-notify-smart remove-receiver global <email> removes it there", JSON.stringify(rawCfg().email.global?.to));
+await run("/pi-notify-smart remove erin@example.com");
+ok(!(rawCfg().email.sessions[SID]?.to || []).includes("erin@example.com"), "/pi-notify-smart remove <email> = this session", JSON.stringify(rawCfg().email.sessions[SID]?.to));
+await run("/pi-notify-smart add project frank@example.com");
+ok((rawCfg().email.projects?.[PROJ]?.to || []).includes("frank@example.com"), "/pi-notify-smart add project <email> = the project level", JSON.stringify(rawCfg().email.projects?.[PROJ]?.to));
+ok(cmds[CMD].getArgumentCompletions("add ")?.some((c) => /global/.test(c.value)), "completion offers the level after 'add'", JSON.stringify(cmds[CMD].getArgumentCompletions("add ")));
+await cli(["prefs", "unset", "--level", "project", "--key", PROJ]);
+await cli(["prefs", "unset", "--level", "global"]);
 answers.push("smtp.gmail.com", "587", "agent.these@gmail.com", "gmail-these", "un-secret", "true", "imap.gmail.com", "993", "agent.these@gmail.com", "INBOX", "un-secret-imap");
 out = await run("/pi-notify-smart set-sender these@a.com --with-creds"); // adresse != smtp.user -> doit etre refusee
 const refused = out.some((x) => x.k === "error");
