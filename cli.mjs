@@ -20,7 +20,7 @@ import { sendSms, sendEmail } from "./lib/notify.mjs";
 import { loadConfig } from "./lib/config.mjs";
 import { getQuestion, recordReply, questionLink, baseUrl, TUNNEL_PATH, PAUSE_PATH, isPaused, closeQuestion, closeOpenQuestions, openThreads, repliesFor, threadOpen, pendingQuestions as inboxPending } from "./lib/inbox.mjs";
 import { pollEmailReplies } from "./lib/imap.mjs";
-import { resolveRoute, routeSummary, setProjectRoute, detectProjects, statusFor, setReceivers, muteLevel, removeReceiver, setSender, ensureAccount, listAccounts, parseFlags, ensureLevelsShape, describeSecret, setAuto, resolveAuto, autoTable, AUTO_MODE_NAMES, watchedMailboxes, setReminder, resolveReminder, REMINDER_LIMITS } from "./lib/routes.mjs";
+import { resolveRoute, routeSummary, setProjectRoute, detectProjects, statusFor, setReceivers, muteLevel, removeReceiver, setSender, ensureAccount, listAccounts, parseFlags, ensureLevelsShape, describeSecret, setAuto, resolveAuto, autoTable, AUTO_MODE_NAMES, watchedMailboxes, setReminder, resolveReminder, REMINDER_LIMITS, setTtl, forgetAccount } from "./lib/routes.mjs";
 import { CONFIG_PATH, loadState, saveState } from "./lib/config.mjs";
 import fs from "node:fs";
 import * as require_routes from "./lib/routes.mjs";
@@ -164,6 +164,12 @@ switch (mode) {
     await new Promise(() => {});
     break;
   }
+  case "pages": {
+    // where to look at everything in a browser (the slash command /pi-notify-smart web prints these)
+    const base = baseUrl(loadConfig());
+    show({ base, settings: `${base}/settings`, timeline: `${base}/timeline`, pending: pendingQuestions().map((q) => ({ id: q.id, project: q.project, url: questionLink(q, base) })) });
+    break;
+  }
   case "pause": {
     const a = rest[0] || "status";
     if (a === "on") fs.writeFileSync(PAUSE_PATH, new Date().toISOString());
@@ -225,11 +231,11 @@ switch (mode) {
     const f = parseFlags(rest.slice(1));
     const level = f.level || "session";
     const key = f.key || (level === "session" ? f.session : level === "project" ? f.project : null);
-    const showRoute = () => show({ ok: true, status: statusFor(loadConfig(), { project: f.project || null, sessionId: f.session || key || null, cwd: f.cwd || null }) });
+    const showRoute = () => show({ ok: true, status: { ...statusFor(loadConfig(), { project: f.project || null, sessionId: f.session || key || null, cwd: f.cwd || null }), paused: isPaused() } });
 
     if (sub === "status") {
       if (f.session || f.project || f.cwd) {
-        show({ ok: true, status: statusFor(loadConfig(), { project: f.project || (f.cwd ? require_basename(f.cwd) : null), sessionId: f.session || null, cwd: f.cwd || null }) });
+        show({ ok: true, status: { ...statusFor(loadConfig(), { project: f.project || (f.cwd ? require_basename(f.cwd) : null), sessionId: f.session || null, cwd: f.cwd || null }), paused: isPaused() } });
         break;
       }
       show({ ok: true, routes: routeSummary(loadConfig()) });
@@ -324,6 +330,16 @@ switch (mode) {
       if (maxRaw !== undefined) patch.reminders = Number(maxRaw);
       if (everyRaw !== undefined) patch.intervalMin = Number(everyRaw);
       show(setReminder(CONFIG_PATH, level, key, patch));
+      break;
+    }
+    if (sub === "ttl") {
+      const m = f.minutes !== undefined ? f.minutes : (f._ || [])[0];
+      if (m === undefined) show({ ok: true, ttlMinutes: loadConfig().web?.ttlMinutes ?? 120, note: "prefs ttl <minutes>  (how long a card stays replyable; refreshed by each reply)" });
+      else show(setTtl(CONFIG_PATH, m));
+      break;
+    }
+    if (sub === "forget" || sub === "remove-account") {
+      show(forgetAccount(CONFIG_PATH, (f._ || [])[0] || f.account || ""));
       break;
     }
     if (sub === "test") {

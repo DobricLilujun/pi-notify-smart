@@ -12,6 +12,13 @@
   session remains session-scoped unless a level (`global` / `project` / `session`) is named.
 - **`pi-notify-smart prefs add|remove --level global|project|session`** documented in README and
   `docs/SETUP-GUIDE.md` with the "configure once globally, then add/remove receivers" model.
+- **One door: no CLI required any more.** `/pi-notify-smart` now covers everything a human ever does —
+  `status · setup · add · remove · stop · unset · auto · reminder · set-sender · accounts · forget ·
+  test [email|sms|both] · pending · thread · close · ttl · pause · resume · timeline · web · service`.
+  New verbs: `pause|resume` (stops every automatic notification, from any entry point), `ttl <minutes>`,
+  `forget <name|address>` (deletes an account **and** its 0600 secret files and detaches the levels that
+  used it), `pending`, `web` (page links), `timeline status|index|show`, `service status|logs|start|
+  stop|restart`, `test sms|both`. `cli.mjs` remains the internal driver for `serve`/`mcp` and debugging.
 - **`setup` is the whole configuration, in the slash command**: it asks the **scope**
   (global by default, `setup project` / `setup session` / `--project <name>` to choose) and then walks
   through sender, SMTP/IMAP rights, receivers, **reminders** and intensity — all written on that one

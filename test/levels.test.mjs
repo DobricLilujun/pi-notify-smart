@@ -306,5 +306,52 @@ console.log("\n== /pi-notify-smart reminder (slash) ==");
   cli(["prefs", "reminder", "--level", "session", "--key", SID, "--unset"]);
 }
 
+console.log("\n== one door only: pause · pending · ttl · web · timeline · service · forget ==");
+{
+  cli(["prefs", "set", "--level", "session", "--key", SID, "--to", "alice@example.com", "--project", PROJ, "--cwd", "/x/" + PROJ]);
+  out = await run("/pi-notify-smart pause");
+  ok(out.some((x) => /notifications PAUSED/.test(x.m)), "/pi-notify-smart pause stops the notifications", JSON.stringify(out).slice(0, 200));
+  const whilePaused = cli(["notify", JSON.stringify({ project: PROJ, session_id: SID, status: "done", task_goal: "g", result: "r", output: "o", force: true })]);
+  ok(whilePaused.suppressed === "pause", "while paused, nothing is sent from ANY entry point", JSON.stringify(whilePaused).slice(0, 200));
+  ok(/\/pi-notify-smart resume/.test(JSON.stringify(whilePaused)), "the refusal points back at the slash command", JSON.stringify(whilePaused).slice(0, 260));
+  ok(cli(["prefs", "status", "--session", SID, "--project", PROJ]).status.paused === true, "prefs status reports the pause");
+  out = await run("/pi-notify-smart status");
+  ok(out.some((x) => /PAUSED/.test(x.m)), "/pi-notify-smart status shows the pause loudly", JSON.stringify(out).slice(0, 200));
+  out = await run("/pi-notify-smart resume");
+  ok(out.some((x) => /notifications resumed/.test(x.m)), "/pi-notify-smart resume puts it back", JSON.stringify(out).slice(0, 200));
+  ok(cli(["prefs", "status", "--session", SID, "--project", PROJ]).status.paused === false, "the pause flag is cleared");
+
+  out = await run("/pi-notify-smart ttl");
+  ok(out.some((x) => /stays replyable for \d+ min/.test(x.m)), "/pi-notify-smart ttl shows the current value", JSON.stringify(out).slice(0, 200));
+  out = await run("/pi-notify-smart ttl 90");
+  ok(out.some((x) => /for 90 min/.test(x.m)) && JSON.parse(fs.readFileSync(CFG, "utf8")).web?.ttlMinutes === 90, "/pi-notify-smart ttl 90 writes it", JSON.stringify(out).slice(0, 200));
+  out = await run("/pi-notify-smart ttl 1");
+  ok(out.some((x) => x.k === "error"), "an impossible ttl is refused", JSON.stringify(out).slice(0, 200));
+
+  out = await run("/pi-notify-smart pending");
+  ok(out.length === 1, "/pi-notify-smart pending answers (open cards or none)", JSON.stringify(out).slice(0, 200));
+  out = await run("/pi-notify-smart web");
+  ok(out.some((x) => /settings: http/.test(x.m) && /timeline:\s+http/.test(x.m)), "/pi-notify-smart web gives the page links", JSON.stringify(out).slice(0, 260));
+  out = await run("/pi-notify-smart timeline status");
+  ok(out.some((x) => /timeline: \d+ project\(s\)/.test(x.m)), "/pi-notify-smart timeline status works", JSON.stringify(out).slice(0, 260));
+  out = await run("/pi-notify-smart service status");
+  ok(out.some((x) => /systemctl --user status|no systemctl here/.test(x.m)), "/pi-notify-smart service status works or says systemd is missing", JSON.stringify(out).slice(0, 200));
+  out = await run("/pi-notify-smart service bidule");
+  ok(out.some((x) => /usage: \/pi-notify-smart service/.test(x.m)), "an unknown service sub-command is refused", JSON.stringify(out).slice(0, 200));
+
+  out = await run("/pi-notify-smart forget nobody-account");
+  ok(out.some((x) => x.k === "error" && /no account/.test(x.m)), "forget on an unknown account says so", JSON.stringify(out).slice(0, 200));
+  ok(/gmail-these/.test(JSON.stringify(cli(["prefs", "accounts"]))), "the sender account exists before forgetting it");
+  out = await run("/pi-notify-smart forget gmail-these");
+  ok(out.some((x) => /forgotten/.test(x.m)), "/pi-notify-smart forget <account> deletes it", JSON.stringify(out).slice(0, 260));
+  ok(!JSON.stringify(cli(["prefs", "accounts"])).includes("gmail-these"), "the account and its rights are really gone");
+  ok(cmds[CMD].getArgumentCompletions("service ")?.some((c) => /logs/.test(c.value)), "service completions");
+  ok(cmds[CMD].getArgumentCompletions("timeline ")?.some((c) => /index/.test(c.value)), "timeline completions");
+  ok(cmds[CMD].getArgumentCompletions("setup ")?.some((c) => /project/.test(c.value)), "setup scope completions");
+  out = await run("/pi-notify-smart test sms ping");
+  ok(out.some((x) => /channel test \(sms\)/.test(x.m)), "/pi-notify-smart test sms exercises the SMS channel", JSON.stringify(out).slice(0, 240));
+  cli(["prefs", "ttl", "120"]);
+}
+
 console.log(`\n== ${pass} ok / ${fail} FAIL (sandbox ${SANDBOX}) ==`);
 process.exit(fail ? 1 : 0);

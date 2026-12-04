@@ -52,45 +52,40 @@ echo 'YOUR-APP-PASSWORD' > ~/app-pass.txt && chmod 600 ~/app-pass.txt
 /pi-notify-smart set-sender agent.these@gmail.com --global --pass-file ~/app-pass.txt
 ```
 
-## 4. The three doors, same settings
+## 4. One door: the slash command
 
-The routing (who is notified), the sender and the mailboxes can be read and written from **three
-places that all use one store**. Configure it once, see it everywhere.
+Every setting is read and written from inside a Pi session — no terminal, no config file, no restart:
 
-| door | when it is handy | what you type |
-|---|---|---|
-| **slash command** (inside any Pi or pi-web session) | you are working and want the rule for *this* session/project | `/pi-notify-smart setup` |
-| **settings page** `http://<lan>:8790/settings` | you want the whole picture: levels, senders, accounts, live sessions | a form, no typing |
-| **CLI / MCP env** (`pi-notify-smart prefs …`, `PI_NOTIFY_*`) | systemd, containers, pi-web's *Settings → MCP* row | `prefs set-sender …` |
-
-```bash
-/pi-notify-smart setup                      # asks the scope, then 4 questions: sender, rights,
-                                          # receivers, reminders → written on GLOBAL by default
-/pi-notify-smart setup project              # same wizard, written on the PROJECT level (this folder)
-/pi-notify-smart setup session              # ... on THIS session only
-/pi-notify-smart setup --project my-app     # ... on another project
-/pi-notify-smart add boss@x.com             # add a receiver: this session by default
-/pi-notify-smart add-receiver global boss@x.com    # … or project / session, named explicitly
-/pi-notify-smart remove boss@x.com          # remove one address (remove-receiver <level> … to choose)
+```
+/pi-notify-smart status                     who is notified here, sender, mailbox, intensity, reminders
+/pi-notify-smart setup                      asks the scope, then sender · rights · receivers · reminders · intensity
+/pi-notify-smart setup project              write it on the project level (this folder)
+/pi-notify-smart setup session              … or on this session only
+/pi-notify-smart setup --project my-app     … or on another project
+/pi-notify-smart add <emails>               receivers of this session (add-receiver global|project|session …)
+/pi-notify-smart remove <email>             drop one receiver
+/pi-notify-smart stop | unset               mute this level (no fallthrough) / delete its rule
+/pi-notify-smart auto heavy                 intensity here (add global|project|session for another level)
+/pi-notify-smart reminder 3 every 20        how hard it may nag (0 = never remind)
+/pi-notify-smart set-sender <email>         sender + SMTP/IMAP rights of a level
+/pi-notify-smart accounts                   the sender accounts (masked, never the password)
+/pi-notify-smart forget <name|address>      delete an account AND its 0600 secret files
+/pi-notify-smart test                       one real card now
+/pi-notify-smart pending                    the open cards
+/pi-notify-smart thread | close             the cards of this session, and closing them
+/pi-notify-smart ttl 180                    how long a card stays replyable
+/pi-notify-smart pause | resume             stop / restart the automatic notifications
+/pi-notify-smart timeline status            the map of your Pi sessions
+/pi-notify-smart web                        the links (settings page, timeline, open cards)
+/pi-notify-smart service status             the service itself (logs / start / stop / restart)
 ```
 
-**One rule to remember:** anything typed inside a session changes **that session** — except `setup`
-(which asks which scope to write, defaulting to **global**), and any command where you name the level
-(`global` / `project` / `session`). You configure the mailboxes once, afterwards you only add or remove
-receivers, or tune the reminders. Nothing needs a config file, a terminal, or a restart.
+`/pi-notify-smart help` lists the same thing. The slash command talks to the same store as the settings
+page (`/pi-notify-smart web` prints its link) and as the MCP tools — they are three views of one store,
+so you never have to configure anything twice, and nothing is session-local unless you say so.
 
-Set `PI_NOTIFY_SETUP_QUIET=1` in the environment (or pass `--global` / `--project <name>` / `--session`)
-if you want the wizard to skip the scope question — handy in scripts and containers.
-
-```bash
-pi-notify-smart prefs set-sender --level global \
-  --from 'Pi Agent <agent.these@gmail.com>' --account gmail-agent \
-  --smtp-host smtp.gmail.com --smtp-port 587 --smtp-user agent.these@gmail.com \
-  --imap-host imap.gmail.com --imap-port 993 --imap-user agent.these@gmail.com --mailbox INBOX \
-  --creds-stdin < creds.json          # {"smtpPass":"…","imapPass":"…"}  (never argv)
-pi-notify-smart prefs set --level global --to me@gmail.com
-pi-notify-smart prefs status --project my-app --session <sid>
-```
+`cli.mjs` (the `pi-notify-smart` binary) stays as the internal driver: `serve` for the systemd service,
+`mcp` for the agent's MCP server, plus the debugging verbs (`remind`, `check-email`, `timeline index`).
 
 ## 5. Who gets notified (levels)
 
@@ -168,3 +163,12 @@ systemctl daemon-reload && systemctl enable --now pi-notify-smart
 
 The poll is enabled as soon as **any** level or account declares an IMAP mailbox — you do not have to
 switch anything else on.
+
+Once it is installed, you never touch `systemctl` again: from inside a Pi session
+
+```
+/pi-notify-smart service status      is it running, with which config
+/pi-notify-smart service logs        the last 25 lines
+/pi-notify-smart service restart     start it again after a change
+/pi-notify-smart pause | resume      stop the notifications without stopping the service
+```

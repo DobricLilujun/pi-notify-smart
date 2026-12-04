@@ -18,13 +18,17 @@ Pi turn ends ──▶ Pi's own model judges "human needed?" ──▶ email car
 
 ```bash
 pi install npm:pi-notify-smart        # or: pi install git:github.com/DobricLilujun/pi-notify-smart
-pi-notify-smart serve &               # reply pages + settings + timeline + IMAP poll (docs/pi-notify-smart.service.example for systemd)
+pi-notify-smart serve &               # reply pages + settings + timeline + IMAP poll
+                                      # (install it as a service: docs/pi-notify-smart.service.example)
 ```
+That single command — or the systemd unit — is the only thing ever typed on the machine. Everything else
+happens in the session below.
 
 then, in any Pi **or pi-web** session:
 
 ```
-/pi-notify-smart setup        # 3 questions: which mailbox sends · its SMTP/IMAP app password · who receives
+/pi-notify-smart setup        # asks the scope (global by default), then: which mailbox sends ·
+                            # its SMTP/IMAP app password · who receives · how many reminders · intensity
 /pi-notify-smart test         # a real card lands in your inbox
 ```
 
@@ -41,24 +45,41 @@ Everything about mailboxes, app passwords and where secrets live: **[docs/SETUP-
 
 | piece | role |
 |---|---|
-| `cli.mjs` (bin `pi-notify-smart`) | one driver for everything: `notify`, `pending`, `replies`, `thread`, `prefs`, `auto`, `reminder`, `remind`, `timeline`, `serve` |
+| `cli.mjs` (bin `pi-notify-smart`) | **internal driver**: `serve` (the systemd service), `mcp` (the MCP server), and what `/pi-notify-smart` itself calls — you don't need it by hand |
 | `server.mjs` | the MCP server: `psmart_notify`, `psmart_ask`, `psmart_pending`, `psmart_get_reply`, `psmart_check_email`, `psmart_judge_only`, `psmart_channel_test` |
 | `extensions/pi-notify-auto.mjs` | the `/pi-notify-smart` command, the end-of-turn auto notification, reply injection |
 | `extensions/pi-notify-timeline.mjs` | records each turn live, marks forks, feeds the timeline |
 | web (same port `8790`) | `/q/<id>` card + thread · `/settings` levels, senders, accounts · `/timeline` the map of your sessions |
 
-## The same settings, three doors
+## One door: `/pi-notify-smart`
 
-Routing (who is notified), the sender and the mailboxes have **one store**. Read or change them from
-whichever is convenient — they always agree:
+Everything — reading and writing — happens **inside a Pi session**, with no terminal, no config file and
+no restart. The same command covers configuration, inspection and operations:
 
-1. **slash** — `/pi-notify-smart setup [global|project|session]` (guided: sender, rights, receivers,
-   reminders, intensity), `status`, `add` / `remove`, `reminder`, `set-sender`, `auto`, `test` — everything
-   you need, no terminal required (works in pi-web too);
-2. **settings page** — `http://<lan>:8790/settings`: three levels, senders, accounts, live sessions;
-3. **CLI / MCP env** — `pi-notify-smart prefs …`, or the `PI_NOTIFY_*` environment of a pi-web
-   *Settings → MCP* row (strict opt-in: `PI_NOTIFY_DEFAULT_TO` alone is only a suggestion,
-   `PI_NOTIFY_LEVEL=project|global` is what enables a rule).
+```
+/pi-notify-smart status            who is notified here, sender, reply mailbox, intensity, reminders
+/pi-notify-smart setup [global|project|session]     guided: sender, rights, receivers, reminders, intensity
+/pi-notify-smart add <emails>      receivers (add-receiver global|project|session <emails> to choose the level)
+/pi-notify-smart remove <email>    drop one receiver
+/pi-notify-smart stop | unset      mute this level / delete its rule
+/pi-notify-smart auto light|medium|heavy|off        how often Pi notifies by itself
+/pi-notify-smart reminder 3 [every 20]              how hard it may nag an unanswered card (0 = never)
+/pi-notify-smart set-sender <email>                 sender + SMTP/IMAP rights of a level (passwords -> 0600 files)
+/pi-notify-smart accounts | forget <name|address>   the sender accounts, or delete one and its secrets
+/pi-notify-smart test [email|sms|both] [message]    send one card now, to see the whole path
+/pi-notify-smart pending           the open cards
+/pi-notify-smart thread | close    the card(s) of this session, close them
+/pi-notify-smart ttl [minutes]     how long a card stays replyable
+/pi-notify-smart pause | resume    stop / restart automatic notifications
+/pi-notify-smart timeline [status|index --summarize|show <sid>]      the story of your Pi sessions
+/pi-notify-smart web               the links: settings page, timeline, open cards
+/pi-notify-smart service [status|logs|start|stop|restart]            the notification service itself
+```
+
+Under the hood there is a `pi-notify-smart` binary, but you never need it by hand: it is what the
+**systemd service** (`serve`) and the **MCP server** (`mcp`) run, and what the slash command itself calls.
+The settings page (`/pi-notify-smart web` gives you its link) is the same store, for when you prefer a
+form, and the MCP tools (`psmart_*`) are the same pipeline for the agent.
 
 ![levels, senders and accounts on the settings page](docs/img/settings-levels.png)
 

@@ -172,5 +172,24 @@ ok(st.notify && st.sender.includes("me@example.org") && st.reply_mailbox.include
 const accs2 = cli(["prefs", "accounts"]).accounts;
 ok(accs2.some((a) => a.name === "org-mail" && a.smtp.secret?.set && !JSON.stringify(a.smtp.secret).includes("hunter2")), "accounts listed with a MASKED secret", JSON.stringify(accs2.find((a) => a.name === "org-mail")?.smtp));
 
+console.log("\n== forget an account: secrets gone, levels detached (no CLI needed) ==");
+{
+  const { forgetAccount, listAccounts } = await import("../lib/routes.mjs");
+  const before = listAccounts(loadConfig()).map((a) => a.name);
+  ok(before.includes("org-mail"), "the account is there before", JSON.stringify(before));
+  const secDir = path.join(SB, "secrets");
+  const filesBefore = fs.readdirSync(secDir);
+  const r = forgetAccount(process.env.PI_NOTIFY_CONFIG, "me@example.org"); // by ADDRESS, not by name
+  ok(r.ok && r.forgotten === "org-mail", "forget accepts the address and finds the account", JSON.stringify(r).slice(0, 240));
+  ok((r.secrets_dropped || []).length >= 1, "its secret files are deleted", JSON.stringify(r.secrets_dropped));
+  ok(filesBefore.length > fs.readdirSync(secDir).length, "the files really disappeared", JSON.stringify({ before: filesBefore, after: fs.readdirSync(secDir) }));
+  ok((r.detached || []).some((x) => x.startsWith("global")), "the global level is detached instead of left broken", JSON.stringify(r.detached));
+  const cfg3 = loadConfig();
+  ok(!cfg3.email.accounts?.["org-mail"], "the account is gone from the store");
+  ok(!cfg3.email.global?.account, "the global rule no longer points at a deleted account", JSON.stringify(cfg3.email.global));
+  const again = forgetAccount(process.env.PI_NOTIFY_CONFIG, "org-mail");
+  ok(!again.ok && /no account/.test(again.error), "forgetting it twice says so", JSON.stringify(again));
+}
+
 console.log(`\n== ${n - fails.length} ok / ${fails.length} FAIL ==`);
 process.exit(fails.length ? 1 : 0);

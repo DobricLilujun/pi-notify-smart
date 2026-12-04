@@ -66,6 +66,15 @@ function cli(args, { stdin = null, timeoutMs = 240_000 } = {}) {
   });
 }
 
+/** A small shell escape hatch for the service sub-command (nothing else needs it). */
+function sh(cmd, args, { timeoutMs = 20_000 } = {}) {
+  return new Promise((resolve) => {
+    execFile(cmd, args, { timeout: timeoutMs, maxBuffer: 4 * 1024 * 1024 }, (err, stdout, stderr) =>
+      resolve({ code: err ? (err.code === "ENOENT" ? "ENOENT" : 1) : 0, out: String(stdout || "").trim(), err: String(stderr || err?.message || "").trim() }),
+    );
+  });
+}
+
 const flatten = (content) =>
   typeof content === "string"
     ? content
@@ -138,7 +147,9 @@ function flagsOf(tokens) {
 }
 
 const HELP = [
+  "everything lives in this one command: no terminal, no config file, no restart",
   "/pi-notify-smart setup [global|project|session]      guided setup of ONE level: sender, rights, receivers, reminders, intensity",
+  "/pi-notify-smart status                       state of this session (who is notified, sender, mailbox, intensity, reminders)",
   "/pi-notify-smart                       state of this session (who is notified, sender, mailbox, intensity)",
   "/pi-notify-smart a@x.com[,b@x.com]     notify these addresses (this session)",
   "/pi-notify-smart add <emails>          add receivers to THIS session (add-receiver global|project|session <emails> to choose the level)",
@@ -152,8 +163,14 @@ const HELP = [
   "/pi-notify-smart thread                open card(s) of this session + their replies (a card is a THREAD)",
   "/pi-notify-smart close [<qid>]         close the card(s): stops the reminder emails",
   "/pi-notify-smart set-sender <email> [--session|--project|--global] [--account name]  sender + mailbox rights",
-  "/pi-notify-smart accounts              sender accounts",
-  "/pi-notify-smart test                  send a test notification now",
+  "/pi-notify-smart accounts | forget <name|address>   sender accounts / delete one and its secrets",
+  "/pi-notify-smart test [email|sms|both] [message]    send a test notification now",
+  "/pi-notify-smart pending                 the open cards (answer by email or on their page)",
+  "/pi-notify-smart ttl [minutes]           how long a card stays replyable",
+  "/pi-notify-smart pause | resume          stop / restart automatic notifications",
+  "/pi-notify-smart timeline [status|show <sid>|index --summarize]   the story of your Pi sessions",
+  "/pi-notify-smart web                     links: settings page, timeline, open cards",
+  "/pi-notify-smart service [status|logs|start|stop|restart]   the notification service itself",
   "level rule: everything typed in a session concerns THIS session, except setup (global default) and an explicit global|project|session word",
   "replying again to the same card = APPEND a requirement (thread open 2h, refreshed by each reply; '#close' ends it)",
 ];
@@ -208,6 +225,7 @@ export default function (pi) {
       `levels: ${lv}`,
       `intensity: ${autoText(s?.auto)}`,
       `reminders: ${reminderText(s?.reminder)}`,
+      s.paused ? "⏸ PAUSED: no automatic notification will be sent (/pi-notify-smart resume)" : "",
       s.hint ? `hint: ${s.hint}` : "",
     ]
       .filter(Boolean)
@@ -401,13 +419,20 @@ export default function (pi) {
 
   const CMD = "pi-notify-smart";
   const CMD_DEF = {
-    description: "Notifications: setup (global default) | <email> | add | remove | status | thread | close | stop | auto <mode> | set-sender | test — session level unless global|project|session is given",
+    description: "All notification settings, from inside the session: setup | status | add | remove | auto | reminder | set-sender | accounts | test | pending | thread | close | ttl | pause | timeline | web | service (session level unless global|project|session is named)",
     getArgumentCompletions: (prefix) => {
-      const words = ["setup", "status", "thread", "close", "stop", "unset", "add", "remove", "add-receiver", "remove-receiver", "project", "global", "session", "auto", "light", "medium", "heavy", "off", "reminder", "set-sender", "accounts", "test", "help"];
+      const words = ["setup", "status", "thread", "close", "stop", "unset", "add", "remove", "add-receiver", "remove-receiver", "project", "global", "session", "auto", "light", "medium", "heavy", "off", "reminder", "set-sender", "accounts", "forget", "test", "pending", "ttl", "pause", "resume", "timeline", "web", "service", "help"];
       const p = String(prefix || "");
       const parts = p.split(/\s+/);
       // second word of a receiver command: the level
-      if (parts.length === 2 && ["add", "remove", "add-receiver", "remove-receiver", "stop", "unset", "auto", "reminder"].includes(parts[0].toLowerCase())) {
+      const firstWord = parts[0].toLowerCase();
+      // second-level completions: sub-commands for the viewers, the level for the settings commands
+      if (parts.length === 2 && ["service", "timeline"].includes(firstWord)) {
+        const subs = firstWord === "service" ? ["status", "logs", "start", "stop", "restart", "enabled"] : ["status", "index", "show"];
+        const hits = subs.filter((w) => w.startsWith(parts[1] || ""));
+        return hits.length ? hits.map((v) => ({ value: `${parts[0]} ${v}`, label: `${parts[0]} ${v}` })) : null;
+      }
+      if (parts.length === 2 && ["add", "remove", "add-receiver", "remove-receiver", "stop", "unset", "auto", "reminder", "setup"].includes(firstWord)) {
         const lvl = ["global", "project", "session"].filter((w) => w.startsWith(parts[1] || ""));
         return lvl.length ? lvl.map((v) => ({ value: `${parts[0]} ${v}`, label: `${parts[0]} ${v}` })) : null;
       }
@@ -667,6 +692,13 @@ light: long turns only | medium: default | heavy: every completed turn | off: ne
       }
       if (first === "test") {
         try {
+          const chan = ["email", "sms", "both"].includes(String(tokens[1] || "").toLowerCase()) ? String(tokens[1]).toLowerCase() : null;
+          if (chan && chan !== "email") {
+            const msg = tokens.slice(2).join(" ") || "pi-notify-smart channel test";
+            const r = await cli(["channel", JSON.stringify({ channel: chan, message: msg })]);
+            say(`channel test (${chan}): ${JSON.stringify(r).slice(0, 200)}`, r?.email?.ok || r?.sms?.ok ? "info" : "warning");
+            return;
+          }
           const r = await cli(["prefs", "test", "--project", projectId(), ...(sid ? ["--session", sid] : []), ...(f.msg ? ["--msg", String(f.msg)] : [])]);
           say(`pi-notify-smart test: ${r.delivered?.length ? `delivered via ${r.delivered.join("+")}` : `nothing (${r.suppressed || r.deliveries?.map((d) => d.skipped || d.error).join(",")})`} [${r.route?.scope} -> ${(r.route?.to || []).join(",")}]`, r.delivered?.length ? "info" : "warning");
           await refreshStatus();
@@ -789,6 +821,86 @@ light: long turns only | medium: default | heavy: every completed turn | off: ne
         } catch (e) {
           say(`pi-notify-smart: ${e.message}`, "error");
         }
+        return;
+      }
+
+      // ---- everything else the human may want, without leaving the session ----
+      if (first === "pause" || first === "resume") {
+        const r = await cli(["pause", first === "pause" ? "on" : "off"]);
+        await refreshStatus();
+        say(
+          first === "pause"
+            ? `notifications PAUSED${r.paused ? "" : " (the pause flag was NOT set!)"}: nothing is sent automatically; /pi-notify-smart resume puts it back. Reply links of cards already sent still work.`
+            : "notifications resumed: the routing decides again who is notified.",
+          first === "pause" ? "warning" : "info",
+        );
+        return;
+      }
+      if (first === "pending" || first === "cards") {
+        const r = await cli(["pending"]);
+        const rows = (r.pending || []).map((q) => `#${q.id} [${q.project}] ${q.url || q.link}`);
+        say(rows.join("\n") || "no open card right now", "info");
+        return;
+      }
+      if (first === "ttl") {
+        const arg = String(tokens[1] || "").trim();
+        const r = await cli(["prefs", "ttl", ...(arg ? [arg] : [])]);
+        say(
+          r.ok
+            ? `a card stays replyable for ${r.ttlMinutes} min (each reply refreshes the thread); /pi-notify-smart ttl <minutes> to change`
+            : `pi-notify-smart: ${r.error}`,
+          r.ok ? "info" : "error",
+        );
+        return;
+      }
+      if (first === "forget") {
+        const r = await cli(["prefs", "forget", String(tokens[1] || "").trim()]);
+        say(
+          r.ok
+            ? `account ${r.forgotten}${r.user ? ` (${r.user})` : ""} forgotten: ${r.secrets_dropped.length} secret file(s) deleted · ${r.note}`
+            : `pi-notify-smart: ${r.error}`,
+          r.ok ? "info" : "error",
+        );
+        return;
+      }
+      if (first === "web" || first === "pages" || first === "links") {
+        const r = await cli(["pages"]);
+        const open = (r.pending || []).length;
+        say(`pi-notify-smart pages (LAN only, same service):\nsettings: ${r.settings}\ntimeline:   ${r.timeline}\ncards open: ${open}${open ? "\n" + (r.pending || []).map((q) => `  #${q.id} ${q.url}`).join("\n") : ""}`, "info");
+        return;
+      }
+      if (first === "timeline" || first === "tl") {
+        const sub = String(tokens[1] || "status").toLowerCase();
+        const r = await cli(["timeline", ...tokens.slice(1)]);
+        const T = r.totals || {};
+        if (sub === "status") {
+          const by = (r.projects || []).map((x) => `${x.project}(${x.sessions?.length ?? 0} session(s), ${x.turns ?? x.turnsCount ?? 0} turn(s))`).join("\n  ");
+          say(`timeline: ${T.projects ?? 0} project(s), ${T.sessions ?? 0} session(s), ${T.turns ?? 0} turn card(s), ${T.cards ?? 0} notification card(s), ${T.summaries ?? 0} summary(ies)${by ? `\n  ${by}` : ""}\nlive now: ${(r.live || []).map((x) => x.sid || x.sessionId).join(", ") || "none"}\nnext: /pi-notify-smart timeline index --summarize  ·  /pi-notify-smart timeline show <sessionId>  ·  /pi-notify-smart web`, "info");
+        } else if (sub === "index") {
+          const t2 = r.totals || r;
+          say(`timeline indexed: ${t2.sessions ?? r.sessions ?? "?"} session(s), ${t2.turns ?? r.turns ?? "?"} turn card(s)${r.summarized ? `, ${r.summarized} summary(ies) written by Pi's model` : ""}`, "info");
+        } else {
+          const sess = (r.sessions || []).map((x) => `  ${x.id || x.sessionId} — ${x.project || "?"} ${x.turns ?? "?"} turn(s)`).join("\n");
+          say(sess || JSON.stringify(r).slice(0, 900), "info");
+        }
+        return;
+      }
+      if (first === "service") {
+        const sub = String(tokens[1] || "status").toLowerCase();
+        const UNIT = process.env.PI_NOTIFY_UNIT || "pi-notify-smart.service";
+        const map = { status: ["--user", "status", UNIT, "--no-pager", "-l"], logs: ["--user", "status", UNIT, "-n", "25", "--no-pager"], start: ["--user", "start", UNIT], stop: ["--user", "stop", UNIT], restart: ["--user", "restart", UNIT], enabled: ["--user", "is-enabled", UNIT] };
+        const argv = map[sub];
+        if (!argv) {
+          say(`usage: /pi-notify-smart service status|logs|start|stop|restart|enabled`, "warning");
+          return;
+        }
+        const r = await sh("systemctl", argv);
+        if (r.code === "ENOENT") {
+          say(`no systemctl here: the service is not managed by systemd. Start the reply server with: node ${CLI} serve`, "warning");
+          return;
+        }
+        const txt = (r.out || r.err || "").split("\n").slice(0, 18).join("\n");
+        say(`systemctl --user ${sub} (${UNIT}):\n${txt}`, r.code ? "warning" : "info");
         return;
       }
 
