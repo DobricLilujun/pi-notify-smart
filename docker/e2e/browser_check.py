@@ -165,9 +165,18 @@ with sync_playwright() as p:
             return False
         return False
 
-    def settle(max_wait=120):
+    def settle(max_wait=180, quiet_polls=6):
+        # The idle has to be SUSTAINED: pi-web flickers between streaming states, and a command typed
+        # while the agent is still working is received as prose instead of executed.
         waited = 0
-        while busy() and waited < max_wait:
+        quiet = 0
+        while waited < max_wait:
+            if busy():
+                quiet = 0
+            else:
+                quiet += 1
+                if quiet >= quiet_polls:
+                    return True
             time.sleep(1)
             waited += 1
         return not busy()
@@ -288,7 +297,9 @@ with sync_playwright() as p:
             time.sleep(1)
         return False
 
-    _, pause_file, _ = dexec('node -e "console.log(process.env.PI_NOTIFY_PAUSE||\'\')"')
+    _, pause_file, _ = dexec("printenv PI_NOTIFY_PAUSE")  # read the real path from the container, never guess it
+    if not pause_file:
+        _, pause_file, _ = dexec('node -e "console.log(process.env.PI_NOTIFY_PAUSE||\'\')"')
     pause_file = pause_file or "/opt/e2e/pause"
 
     def submit(text, tries=3):
@@ -319,6 +330,7 @@ with sync_playwright() as p:
         # Type the command in the UI, then verify the EFFECT inside the container. If the UI swallowed
         # the input (busy session, completion accepted), settle and type it again like a human would.
         for attempt in range(tries):
+            settle(max_wait=240)
             submit(text)
             if wait_for(check, 40):
                 return True, attempt + 1
