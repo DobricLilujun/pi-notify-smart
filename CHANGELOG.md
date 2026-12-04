@@ -34,6 +34,8 @@
   nothing, so the reminder emails kept going for a card nobody would answer. `thread close` with neither
   an id nor `--session`/`--project` now says so instead of staying silent.
 
+
+- **Test layer, deterministic witnesses** (not shipped in the package): the browser pass no longer trusts toasts or transcript text. Commands that change state (`pause` / `resume` / `ttl` / `timeline index`) are asserted on their effect inside the agent container — the pause flag file, `web.ttlMinutes` in the config store, the rebuilt timeline index. An input counts as submitted only when the composer is really cleared (Escape before Enter, so a slash-completion popup cannot swallow it), retried up to 3 times. The intermittent UI-timing false reds are gone.
 ## 1.3.0 - 2026-12-04
 
 - **Rename**: the package, the slash command, the bin, the MCP server and its tools are now

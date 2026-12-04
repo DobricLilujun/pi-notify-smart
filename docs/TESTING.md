@@ -7,7 +7,7 @@ release is only cut when all three layers are green. Nothing here touches a real
 ```
 layer 1  offline suites      8 files, 210 assertions        node test/all.mjs           (~40 s)
 layer 2  Docker E2E          30 checks, real SMTP+IMAP+LLM  node docker/e2e/run.mjs     (~6 min)
-layer 3  browser pass         10 checks in pi-web           (run by layer 2)
+layer 3  browser pass         ~20 checks in pi-web        (run by layer 2)
 ```
 
 ---
@@ -72,16 +72,28 @@ The 30 checks, in the order they run:
 
 ## Layer 3 — the browser pass (`docker/e2e/browser_check.py`)
 
-Playwright drives **pi-web in the container** the way a human would, then reads the result like a
-human would:
+Playwright drives **pi-web in the container** the way a human would:
 
 1. open pi-web, start a fresh session;
 2. `/pi-notify-smart human@mail.test` → the rule is visible in the session and on the settings page;
 3. `/pi-notify-smart status` → sender + receivers + intensity are reported;
-4. `/pi-notify-smart test` → a card with a `#pn:` tag really lands in the mailbox (read back over IMAP);
-5. answer that card **twice by email** → both land in the *same* pi-web session, the second one as
+4. `/pi-notify-smart reminder 2 every 15` → settable inside the session, `status` shows the effective
+   policy *and the level it was taken at*, `reminder default` inherits the level above again;
+5. `/pi-notify-smart test` → a card with a `#pn:` tag really lands in the mailbox (read back over IMAP);
+6. answer that card **twice by email** → both land in the *same* pi-web session, the second one as
    `APPEND #2`;
-6. open `/timeline` → turn dots, per-project rows, and a session page with its cards.
+7. the rest of the one-door surface (`pause` / `resume` / `ttl` / `timeline index` / `web` / `service` /
+   `pending`);
+8. open `/timeline` → turn dots, per-project rows, and a session page with its cards.
+
+**How the write commands are verified.** Reading a toast or a transcript line is fragile: pi-web
+re-renders, toasts disappear, and typing into a still-running turn can queue the text as prose. So a
+command that *changes* something is asserted on its **effect inside the agent container** — the pause
+flag file, `web.ttlMinutes` in the config store, the rebuilt timeline index — through
+`docker compose exec`. `submit()` only counts the input as sent when the composer is really cleared
+(Enter can be swallowed by a slash-completion popup, so Escape is pressed first), and `writes()`
+re-types the command up to 3 times before calling it a failure. The browser layer therefore proves
+that a human can drive pi-web; the numbers themselves never depend on UI timing.
 
 Run it alone while iterating (the laboratory must already be up):
 

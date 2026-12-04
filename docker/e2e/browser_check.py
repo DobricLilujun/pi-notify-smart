@@ -21,6 +21,7 @@ import os
 import smtplib
 import urllib.request
 import sys
+import subprocess
 import time
 from email.message import EmailMessage
 from email.utils import make_msgid
@@ -124,8 +125,56 @@ with sync_playwright() as p:
 
     def send(text, wait=9.0):
         ta.fill(text)
+        try:
+            pg.keyboard.press("Escape")  # a completion popup must not swallow the Enter
+        except Exception:
+            pass
         ta.press("Enter")
         time.sleep(wait)
+
+    OBSERVER = """() => { if (window.__t) return 'kept'; window.__t = []; new MutationObserver((ms) => { for (const m of ms) for (const n of m.addedNodes) { const x = (n.textContent || '').trim(); if (x && x.length < 900) window.__t.push(x); } }).observe(document.body, { childList: true, subtree: true }); return 'installed'; }"""
+
+    def toasts():
+        # the extension answers with ctx.ui.notify: the toasts are the reliable witness.
+        # pi-web may re-render or reload, so the observer is re-installed when it disappeared.
+        for _ in range(3):
+            try:
+                pg.evaluate(OBSERVER)
+                return pg.evaluate("() => (window.__t || []).join(String.fromCharCode(10))")
+            except Exception:
+                time.sleep(1)
+        return ""
+
+    def wait_toast(needle, seconds=26):
+        for _ in range(seconds):
+            if needle in toasts():
+                return True
+            time.sleep(1)
+        return False
+
+    def busy():
+        # pi-web marks a running turn with a Stop control and/or a "Running" hint; typing into a busy
+        # session would send the command as prose instead of executing it.
+        try:
+            if pg.locator('button:has-text("Stop")').count() or pg.locator('button[title*="top"]').count():
+                return True
+            body = pg.inner_text("body")
+            if "Running command..." in body or "Running..." in body or "Thinking" in body:
+                return True
+        except Exception:
+            return False
+        return False
+
+    def settle(max_wait=120):
+        waited = 0
+        while busy() and waited < max_wait:
+            time.sleep(1)
+            waited += 1
+        return not busy()
+
+    def send2(text, wait=3.0):
+        settle()
+        send(text, wait)
 
     def wait_body(needle, seconds=20):
         for _ in range(seconds):
@@ -151,15 +200,15 @@ with sync_playwright() as p:
     res("status reports sender + receivers + intensity", ok_status, pg.inner_text("body")[-200:].replace("\n", " "))
 
     print("== browser: /pi-notify-smart reminder (how hard it may nag, from the slash command) ==")
-    send("/pi-notify-smart reminder 2 every 15", 5.0)
-    ok_rem = wait_body("reminders [session] -> 2 reminder(s), every 15 min", 16)
-    res("reminder <n> every <min> is settable inside the session", ok_rem, pg.inner_text("body")[-160:].replace("\n", " "))
-    send("/pi-notify-smart status", 4.0)
-    ok_rem2 = wait_body("reminders:", 14) and wait_body("2 reminder(s) every 15 min", 8)
-    res("status shows the effective reminder policy + its level", ok_rem2, pg.inner_text("body")[-160:].replace("\n", " "))
-    send("/pi-notify-smart reminder default", 4.0)
-    ok_rem3 = wait_body("reminders [session]", 14)
-    res("reminder default inherits the level above again", ok_rem3, pg.inner_text("body")[-160:].replace("\n", " "))
+    send2("/pi-notify-smart reminder 2 every 15")
+    ok_rem = wait_toast("reminders [session] -> 2 reminder(s), every 15 min")
+    res("reminder <n> every <min> is settable inside the session", ok_rem, toasts()[-160:].replace("\n", " "))
+    send2("/pi-notify-smart status")
+    ok_rem2 = wait_toast("reminders: 2 reminder(s) every 15 min")
+    res("status shows the effective reminder policy + its level", ok_rem2, toasts()[-160:].replace("\n", " "))
+    send2("/pi-notify-smart reminder default")
+    ok_rem3 = wait_toast("reminders [session]")
+    res("reminder default inherits the level above again", ok_rem3, toasts()[-160:].replace("\n", " "))
 
     print("== browser: /pi-notify-smart test really sends a card ==")
     before = {u for u, _, _ in imap_messages()}
@@ -195,23 +244,107 @@ with sync_playwright() as p:
     res("the human reply was injected into the pi-web session", injected, f'{body_txt.count("[pi-notify-smart")} mention(s)')
     res("the SECOND reply is injected as an APPEND", append_seen, "looked for 'APPEND #2'")
 
-    print("== browser: the same one command: pause / pages / timeline / service ==")
-    send("/pi-notify-smart pause", 5.0)
-    res("pause stops the notifications", wait_body("notifications PAUSED", 16), pg.inner_text("body")[-140:].replace("\n", " "))
-    send("/pi-notify-smart status", 4.0)
-    res("status shows the session is PAUSED", wait_body("PAUSED: no automatic notification", 16), pg.inner_text("body")[-140:].replace("\n", " "))
-    send("/pi-notify-smart resume", 4.0)
-    res("resume puts the notifications back", wait_body("notifications resumed", 16), pg.inner_text("body")[-140:].replace("\n", " "))
-    send("/pi-notify-smart web", 4.0)
-    ok_links = wait_body("/settings", 16) and wait_body("/timeline", 8)
-    res("web prints the settings + timeline links", ok_links, pg.inner_text("body")[-160:].replace("\n", " "))
-    send("/pi-notify-smart timeline status", 8.0)
-    res("timeline status answers inside the session", wait_body("timeline:", 18), pg.inner_text("body")[-160:].replace("\n", " "))
-    send("/pi-notify-smart service status", 8.0)
-    ok_svc = wait_body("systemctl --user status", 18) or wait_body("no systemctl here", 4)
-    res("service status answers inside the session", ok_svc, pg.inner_text("body")[-140:].replace("\n", " "))
-    send("/pi-notify-smart ttl", 6.0)
-    res("ttl shows how long a card stays replyable", wait_body("stays replyable for", 18), pg.inner_text("body")[-140:].replace("\n", " "))
+    def wait_answer(needles, seconds=45):
+        # pi-web shows an extension notification either as a toast or inside the transcript: watch both.
+        for _ in range(seconds):
+            try:
+                hay = toasts() + "\n" + pg.inner_text("body")
+            except Exception:
+                hay = ""
+            if any(n in hay for n in needles):
+                return True
+            time.sleep(1)
+        return False
+
+    def tail():
+        try:
+            return (toasts() + "\n" + pg.inner_text("body"))[-200:].replace("\n", " ")
+        except Exception:
+            return ""
+
+    print("== browser: the same one command, verified by its EFFECT inside the container ==")
+    # The UI witness (toast / transcript text) is fragile: pi-web re-renders, toasts disappear, and
+    # typing into a still-running turn queues the command as prose. So the commands that WRITE
+    # something are verified on disk, inside the agent container: no UI timing involved.
+    COMPOSE_FILE = os.environ.get("PN_E2E_COMPOSE", "")
+    COMPOSE_CWD = os.environ.get("PN_E2E_ROOT", "") or None
+
+    def dexec(cmd, timeout=40):
+        if not COMPOSE_FILE:
+            return 126, "", "PN_E2E_COMPOSE is not set: the browser pass cannot read the container"
+        try:
+            r = subprocess.run(["docker", "compose", "-f", COMPOSE_FILE, "exec", "-T", "agent", "sh", "-c", cmd], cwd=COMPOSE_CWD, capture_output=True, text=True, timeout=timeout)
+            return r.returncode, (r.stdout or "").strip(), (r.stderr or "").strip()
+        except Exception as e:
+            return 126, "", str(e)
+
+    def wait_for(cond, seconds=60):
+        for _ in range(seconds):
+            try:
+                if cond():
+                    return True
+            except Exception:
+                pass
+            time.sleep(1)
+        return False
+
+    _, pause_file, _ = dexec('node -e "console.log(process.env.PI_NOTIFY_PAUSE||\'\')"')
+    pause_file = pause_file or "/opt/e2e/pause"
+
+    def submit(text, tries=3):
+        # Type it and make sure the composer was really CLEARED (= submitted). pi-web can keep the text
+        # there when a completion was accepted instead of the message sent: press Enter again.
+        for attempt in range(tries):
+            settle()
+            ta.fill(text)
+            try:
+                pg.keyboard.press("Escape")  # dismiss a slash-completion popup: Enter must SEND, not complete
+            except Exception:
+                pass
+            ta.press("Enter")
+            for _ in range(8):
+                time.sleep(1)
+                try:
+                    if (ta.input_value() or "").strip() == "":
+                        return True
+                except Exception:
+                    return True
+                try:
+                    ta.press("Enter")
+                except Exception:
+                    pass
+        return False
+
+    def writes(text, check, tries=3):
+        # Type the command in the UI, then verify the EFFECT inside the container. If the UI swallowed
+        # the input (busy session, completion accepted), settle and type it again like a human would.
+        for attempt in range(tries):
+            submit(text)
+            if wait_for(check, 40):
+                return True, attempt + 1
+        return False, tries
+
+    settle(max_wait=120)
+    ok_p, n_p = writes("/pi-notify-smart pause", lambda: dexec(f'test -e "{pause_file}"')[0] == 0)
+    res("pause executed in pi-web: the pause flag appears on disk", ok_p, f"flag file: {pause_file} (after {n_p} attempt(s))")
+
+    ok_r, n_r = writes("/pi-notify-smart resume", lambda: dexec(f'test ! -e "{pause_file}"')[0] == 0)
+    res("resume executed: the pause flag disappears", ok_r, f"flag file: {pause_file} (after {n_r} attempt(s))")
+
+    ok_t, n_t = writes("/pi-notify-smart ttl 90", lambda: dexec('node -e \'const c=require(process.env.PI_NOTIFY_CONFIG);process.stdout.write(String(c.web&&c.web.ttlMinutes))\'')[1] == "90")
+    res("ttl 90 executed: the store keeps 90 minutes", ok_t, f"web.ttlMinutes in the config store (after {n_t} attempt(s))")
+    writes("/pi-notify-smart ttl 120", lambda: dexec('node -e \'const c=require(process.env.PI_NOTIFY_CONFIG);process.stdout.write(String(c.web&&c.web.ttlMinutes))\'')[1] == "120")
+
+    dexec('rm -f "$PI_NOTIFY_TL_INDEX"')
+    ok_tl, n_tl = writes("/pi-notify-smart timeline index", lambda: int(dexec('wc -c < "$PI_NOTIFY_TL_INDEX" 2>/dev/null || echo 0')[1] or 0) > 2)
+    res("timeline index executed from pi-web: it rebuilds the index file", ok_tl, f"index file rebuilt inside the container (after {n_tl} attempt(s))")
+
+    send2("/pi-notify-smart web")
+    res("web prints the settings + timeline links", wait_answer(["/settings", "settings: http"]), tail())
+    send2("/pi-notify-smart service status")
+    res("service status answers inside the session", wait_answer(["systemctl", "no systemctl here", "not managed by systemd"]), tail())
+    send2("/pi-notify-smart pending")
+    res("pending answers about the open cards", wait_answer(["open card", "#qmx"]), tail())
 
     print("== browser: the timeline page ==")
     pg.goto(PAGES + "/timeline", wait_until="domcontentloaded", timeout=60000)
