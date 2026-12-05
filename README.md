@@ -151,6 +151,14 @@ does not let a new address answer an older card.
 pi-notify-smart thread list | thread show <qid> | thread close [--session <sid>] [--project <p>]
 ```
 
+## A repeat is not a new requirement
+The one-click button on a card sends a **neutral** canned text (`email.autoReplyText`, default
+`Yes — continue as planned.`) - never a sentence that reads like instructions. If the same words arrive
+again on the same card they are recorded (`duplicate: true`, shown on the page as
+`↻ duplicate (ignored)`) but never fed to the agent: a mail client that resends a reply, or a button
+tapped five times, cannot inject five turns. Set `notify.thread.dropRepeats: false` if you really want
+every repeat delivered; `notify.thread.maxAppends` (default 20) is the hard stop for one thread.
+
 ## Timeline: the story of your sessions
 
 `/timeline` (same service, same port) indexes **every** Pi session: one card per user turn — what you

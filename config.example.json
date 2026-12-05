@@ -43,7 +43,7 @@
     "showWebButtons": true,
     "replyMode": "email",
     "optionsAsButtons": false,
-    "autoReplyText": "Confirm: continue with the plan from your last turn.",
+    "autoReplyText": "Yes — continue as planned.",
     "showRawOutput": true,
     "accounts": {},
     "inlineCard": false,
@@ -95,7 +95,8 @@
         "close",
         "terminer"
       ],
-      "resendOnAppend": false
+      "resendOnAppend": false,
+      "dropRepeats": true
     }
   },
   "timeline": {

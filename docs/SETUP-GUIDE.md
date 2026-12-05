@@ -173,7 +173,15 @@ Once it is installed, you never touch `systemctl` again: from inside a Pi sessio
 /pi-notify-smart pause | resume      stop the notifications without stopping the service
 ```
 
-### One store for every process
+### If the same reply keeps arriving
+A card is a thread and can absorb many replies. Repeating the identical words on one card adds nothing, so
+they are stored as `duplicate` and never handed to the agent (the human page shows `↻ duplicate (ignored)`).
+The canned text behind the one-click button is neutral by default (`email.autoReplyText`); you can set your
+own wording in Settings, but keep it obviously canned - a button that says "continue with the plan from
+your last turn" gets mistaken for a new requirement. `notify.thread.maxAppends` (default 20) is the hard
+stop for one thread.
+
+## One store for every process
 
 The service, the slash command, the settings page and the MCP tools must read **the same** store, or a
 session will happily configure a rule the service never sees. One module resolves every path, in this

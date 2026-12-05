@@ -20,6 +20,9 @@ fs.writeFileSync(process.env.PI_NOTIFY_STATE, "{}");
   src.email.projects = {};
   src.email.sessions = {};
   src.email.global = { enabled: false, to: [] };
+  delete src.email.autoReplyText; // check the defaults that ship in code, not this machine's config
+  delete src.email.continueReplyText;
+  if (src.notify && src.notify.thread) delete src.notify.thread.dropRepeats;
   src.web.port = Number(process.env.PN_T_PORT || 8797);
   src.web.baseUrl = `http://127.0.0.1:${src.web.port}`;
   src.notify.reminder = { enabled: false, intervalMin: 30, maxTotal: 5 };
@@ -170,6 +173,27 @@ const tc3 = cli(["thread", "close"]);
 ok(tc3.ok === false && /no scope/.test(tc3.error || ""), "thread close with no id and no scope says so instead of staying silent", JSON.stringify(tc3).slice(0, 160));
 const rp = cli(["replies", "--session", "sid-3", "--project", "webdemo"]);
 ok(rp.every((r) => typeof r.seq === "number" && r.mode), "cli replies carry seq + mode + thread TTL", JSON.stringify(rp[0] || {}).slice(0, 200));
+
+// --- a repeat on the same thread: recorded for the human, never handed to the agent ---
+const shippedCfg = loadConfig();
+ok(shippedCfg.email.autoReplyText === "Yes — continue as planned.", "the canned one-click text is neutral (it must not read like a requirement)", JSON.stringify(shippedCfg.email.autoReplyText));
+ok(shippedCfg.notify.thread.dropRepeats === true, "repeating the same words is off by default (a tapped button cannot wake the agent twice)");
+
+const qRep = newQuestion({ project: "demorep", question: "ship it?", ttlMinutes: 30, sessionId: "sid-4", route: ROUTE, kind: "decision" });
+const repA = recordReply(qRep.id, qRep.token, "Confirm: continue with the plan from your last turn.", "email");
+ok(repA.ok && !repA.reply.duplicate, "reply #1 on a fresh card is a real answer", JSON.stringify(repA).slice(0, 120));
+const repB = recordReply(qRep.id, qRep.token, "  confirm: CONTINUE with the plan  from your last turn. ", "email");
+ok(repB.ok && repB.reply.duplicate === true, "the same words again (spacing/case ignored) are marked as a repeat", JSON.stringify(repB.reply).slice(0, 160));
+const repC = recordReply(qRep.id, qRep.token, "now also cap the retries", "email");
+ok(repC.ok && !repC.reply.duplicate, "different words after a repeat are still real appends");
+const injRep = cli(["replies", "--session", "sid-4", "--project", "demorep"]);
+ok(injRep.some((r) => r.seq === 1) && !injRep.some((r) => r.seq === 2) && injRep.some((r) => r.seq === 3), "the agent sees #1 and #3, never the repeat #2", JSON.stringify(injRep.map((r) => r.seq)));
+ok(repliesFor(qRep.id).length === 3, "the human page still shows all three (nothing hidden from the human)");
+const pageRep = await get(`/q/${qRep.id}?t=${qRep.token}`);
+ok(pageRep.status === 200 && /duplicate|重复/i.test(pageRep.body), "the page marks the repeat instead of pretending it never happened", String(pageRep.body.match(/duplicate|重复/)));
+// the canned button text on a card with no explicit autoReply comes from the shippedCfg default
+const qCanned = newQuestion({ project: "democanned", question: "needs a decision", ttlMinutes: 30, route: ROUTE, kind: "decision" });
+ok(qCanned.autoReply === null, "a question without an explicit autoReply carries no baked sentence");
 
 console.log(`\n== ${n - fails.length} ok / ${fails.length} FAIL ==`);
 if (srv.server) srv.server.close();

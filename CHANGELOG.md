@@ -1,5 +1,22 @@
 # Changelog pi-notify-smart
 
+## 1.3.3 — a tapped button must not impersonate a requirement
+
+Found in production: one card received **20 identical email replies** and each one woke the agent.
+The cards themselves were the cause - the one-click button and the prefilled `mailto:` body carried
+`"Confirm: continue with the plan from your last turn."`, a sentence that reads like an instruction.
+The thread cap (`notify.thread.maxAppends: 20`) is what finally stopped it.
+
+- **Neutral canned text by default**: `email.autoReplyText` is now `"Yes — continue as planned."` and
+  `email.continueReplyText` `"Additional requirement: "`. Both ship in code (not only in
+  `config.example.json`), and the answer page uses the configured value instead of its own sentence.
+- **A repeat on the same thread is recorded, never handed to the agent** (`notify.thread.dropRepeats`,
+  default true): identical words on one card (spacing/case ignored) are stored with `duplicate: true`,
+  shown on the human page as `↻ duplicate (ignored)`, and excluded from every reply feed. A mail client
+  that resends, or a button tapped five times, cannot inject five turns.
+- `scripts/production-smoke.py`: `--dry` no longer asserts writes it skipped, and the installed CLI is
+  auto-detected (npm or git or the dev tree).
+
 ## 1.3.2 - 2026-12-04
 
 - **One store, no matter how you call it** (lib/store.mjs): every path is resolved in ONE place,
