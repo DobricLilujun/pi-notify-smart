@@ -157,7 +157,9 @@ The one-click button on a card sends a **neutral** canned text (`email.autoReply
 again on the same card they are recorded (`duplicate: true`, shown on the page as
 `↻ duplicate (ignored)`) but never fed to the agent: a mail client that resends a reply, or a button
 tapped five times, cannot inject five turns. Set `notify.thread.dropRepeats: false` if you really want
-every repeat delivered; `notify.thread.maxAppends` (default 20) is the hard stop for one thread.
+every repeat delivered; `notify.thread.maxAppends` (default 20) is the hard stop for one thread. Cards
+that already collected repeats before this existed: `/pi-notify-smart thread dedupe` marks them (add
+`dry` to just look), so they stop waking the agent.
 
 ## Timeline: the story of your sessions
 

@@ -1,5 +1,15 @@
 # Changelog pi-notify-smart
 
+## 1.3.4 - a command to tidy repeats recorded before the guard
+
+1.3.3 stopped *new* repeats from being fed to the agent, but the replies a card already had stay pending,
+so a card with 20 identical replies still wakes the agent 20 times, one per turn.
+
+- `lib/inbox.mjs`: `dedupeReplies({ dryRun })` - walks every thread in reply order and marks each exact
+  repeat of an earlier reply `duplicate: true`. Nothing is deleted: the card page still shows every line.
+- `/pi-notify-smart thread dedupe [dry]` (CLI: `cli.mjs thread dedupe [--dry]`) runs it and reports
+  how many were marked out of how many replies. Idempotent.
+
 ## 1.3.3 — a tapped button must not impersonate a requirement
 
 Found in production: one card received **20 identical email replies** and each one woke the agent.

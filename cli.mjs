@@ -18,7 +18,7 @@ import { runNotify, askHuman, ensureServer, pendingQuestions, unreplied, claimRe
 import { unrepliedFor, unrepliedUnowned } from "./lib/inbox.mjs";
 import { sendSms, sendEmail } from "./lib/notify.mjs";
 import { loadConfig } from "./lib/config.mjs";
-import { getQuestion, recordReply, questionLink, baseUrl, TUNNEL_PATH, PAUSE_PATH, isPaused, closeQuestion, closeOpenQuestions, openThreads, repliesFor, threadOpen, pendingQuestions as inboxPending } from "./lib/inbox.mjs";
+import { getQuestion, recordReply, questionLink, baseUrl, TUNNEL_PATH, PAUSE_PATH, isPaused, closeQuestion, closeOpenQuestions, openThreads, repliesFor, threadOpen, pendingQuestions as inboxPending, dedupeReplies as inboxDedupe } from "./lib/inbox.mjs";
 import { pollEmailReplies } from "./lib/imap.mjs";
 import { resolveRoute, routeSummary, setProjectRoute, detectProjects, statusFor, setReceivers, muteLevel, removeReceiver, setSender, ensureAccount, listAccounts, parseFlags, ensureLevelsShape, describeSecret, setAuto, resolveAuto, autoTable, AUTO_MODE_NAMES, watchedMailboxes, setReminder, resolveReminder, REMINDER_LIMITS, setTtl, forgetAccount } from "./lib/routes.mjs";
 import { CONFIG_PATH, loadState, saveState } from "./lib/config.mjs";
@@ -567,8 +567,9 @@ switch (mode) {
       if (a === "--session") flags.session = rest[++i];
       else if (a === "--project") flags.project = rest[++i];
       else if (a === "--reason") flags.reason = rest[++i];
+      else if (a === "--dry") flags.dry = true;
       else if (/^q[a-z0-9]+$/i.test(a)) ids.push(a);
-      else if (!flags.sub && ["list", "show", "close"].includes(a)) flags.sub = a;
+      else if (!flags.sub && ["list", "show", "close", "dedupe"].includes(a)) flags.sub = a;
     }
     const sub = flags.sub || "list";
     const base = baseUrl(loadConfig());
@@ -589,6 +590,12 @@ switch (mode) {
         break;
       }
       show({ ok: true, closed, stillOpen: openThreads().length + inboxPending().length });
+      break;
+    }
+    if (sub === "dedupe") {
+      // mark legacy exact repeats (recorded before 1.3.3) so they stop waking the agent
+      const r = inboxDedupe({ dryRun: flags.dry });
+      show({ ok: true, ...r, note: r.dryRun ? "dry run: nothing changed" : "repeats marked as duplicate: they stay visible on the card page but are no longer fed to the agent" });
       break;
     }
     if (sub === "show" || ids.length) {

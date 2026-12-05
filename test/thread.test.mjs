@@ -30,7 +30,7 @@ fs.writeFileSync(process.env.PI_NOTIFY_STATE, "{}");
   fs.writeFileSync(process.env.PI_NOTIFY_CONFIG, JSON.stringify(src, null, 2));
 }
 
-const { newQuestion, recordReply, getQuestion, repliesFor, openThreads, threadOpen, closeQuestion, findOpenQuestion, pendingQuestions, updateQuestion } = await import("../lib/inbox.mjs");
+const { newQuestion, recordReply, getQuestion, repliesFor, openThreads, threadOpen, closeQuestion, findOpenQuestion, pendingQuestions, updateQuestion, dedupeReplies } = await import("../lib/inbox.mjs");
 const { isThreadClose } = await import("../lib/imap.mjs");
 const { resolveReminder } = await import("../lib/routes.mjs");
 const { loadConfig } = await import("../lib/config.mjs");
@@ -194,6 +194,26 @@ ok(pageRep.status === 200 && /duplicate|重复/i.test(pageRep.body), "the page m
 // the canned button text on a card with no explicit autoReply comes from the shippedCfg default
 const qCanned = newQuestion({ project: "democanned", question: "needs a decision", ttlMinutes: 30, route: ROUTE, kind: "decision" });
 ok(qCanned.autoReply === null, "a question without an explicit autoReply carries no baked sentence");
+
+// --- tidying data written before the repeat guard existed: `thread dedupe` ---
+const qLeg = newQuestion({ project: "demoleg", question: "card from before 1.3.3", ttlMinutes: 30, sessionId: "sid-5", route: ROUTE, kind: "decision" });
+{
+  const raw = JSON.parse(fs.readFileSync(process.env.PI_NOTIFY_INBOX, "utf8"));
+  const same = "Confirm: continue with the plan from your last turn.";
+  raw.replies.push({ id: "legacy1", questionId: qLeg.id, project: "demoleg", question: qLeg.question, answer: same, source: "email", at: Date.now(), consumed: true, seq: 1, mode: "answer" });
+  for (let i = 2; i <= 4; i++) raw.replies.push({ id: `legacy${i}`, questionId: qLeg.id, project: "demoleg", question: qLeg.question, answer: same, source: "email", at: Date.now(), consumed: false, seq: i, mode: "append" });
+  raw.questions.find((x) => x.id === qLeg.id).replyCount = 4;
+  fs.writeFileSync(process.env.PI_NOTIFY_INBOX, JSON.stringify(raw));
+}
+const dryRun = dedupeReplies({ dryRun: true });
+ok(dryRun.marked === 3, "--dry finds the three legacy repeats", JSON.stringify(dryRun).slice(0, 140));
+const legBefore = JSON.parse(fs.readFileSync(process.env.PI_NOTIFY_INBOX, "utf8")).replies.filter((r) => r.questionId === qLeg.id);
+ok(!legBefore.some((r) => r.duplicate), "--dry changes nothing on disk (the legacy replies are untouched)", JSON.stringify(legBefore.map((r) => [r.seq, !!r.duplicate])));
+const realRun = dedupeReplies();
+ok(realRun.marked === 3 && realRun.dryRun === false, "running it marks the legacy repeats", JSON.stringify(realRun).slice(0, 140));
+ok(cli(["replies", "--session", "sid-5", "--project", "demoleg"]).length === 0, "and none of them reach the agent", JSON.stringify(cli(["replies", "--session", "sid-5", "--project", "demoleg"]).map((r) => r.seq)));
+ok(dedupeReplies().marked === 0, "running it twice finds nothing new");
+ok(repliesFor(qLeg.id).length === 4, "the human still sees all four replies on the card");
 
 console.log(`\n== ${n - fails.length} ok / ${fails.length} FAIL ==`);
 if (srv.server) srv.server.close();

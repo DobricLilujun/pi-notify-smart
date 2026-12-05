@@ -40,7 +40,7 @@ const CLI =
   (fs.existsSync(path.join(HOME_PKG, "cli.mjs")) ? path.join(HOME_PKG, "cli.mjs") : path.join(os.homedir(), "pi-notify", "cli.mjs"));
 const NODE = process.env.PI_NOTIFY_NODE || process.execPath;
 const DEBUG = process.env.PI_NOTIFY_DEBUG_LOG || path.join(os.homedir(), ".pi", "agent", "extensions", "pi-notify-auto", "debug.log");
-const VERSION = "pkg-1.3.3";
+const VERSION = "pkg-1.3.4";
 
 const dbg = (m) => {
   try {
@@ -421,7 +421,7 @@ export default function (pi) {
   const CMD_DEF = {
     description: "All notification settings, from inside the session: setup | status | add | remove | auto | reminder | set-sender | accounts | test | pending | thread | close | ttl | pause | timeline | web | service (session level unless global|project|session is named)",
     getArgumentCompletions: (prefix) => {
-      const words = ["setup", "status", "thread", "close", "stop", "unset", "add", "remove", "add-receiver", "remove-receiver", "project", "global", "session", "auto", "light", "medium", "heavy", "off", "reminder", "set-sender", "accounts", "forget", "test", "pending", "ttl", "pause", "resume", "timeline", "web", "store", "service", "help"];
+      const words = ["setup", "status", "thread", "close", "stop", "unset", "add", "remove", "add-receiver", "remove-receiver", "project", "global", "session", "auto", "light", "medium", "heavy", "off", "reminder", "set-sender", "accounts", "forget", "test", "pending", "ttl", "pause", "resume", "timeline", "web", "store", "service", "dedupe", "dry", "help"];
       const p = String(prefix || "");
       const parts = p.split(/\s+/);
       // second word of a receiver command: the level
@@ -598,6 +598,12 @@ Next: /pi-notify-smart status · add receivers: /pi-notify-smart add <email> · 
         return;
       }
       // /pi-notify-smart thread  -> the open card(s) of this session and their replies
+      // /pi-notify-smart thread dedupe [dry] -> mark old exact repeats so they stop waking the agent
+      if (first === "thread" && (tokens[1] || "").toLowerCase() === "dedupe") {
+        const r = await cli(["thread", "dedupe", ...(String(tokens[2]).toLowerCase() === "dry" ? ["--dry"] : [])]);
+        say(`thread dedupe: ${r.marked ?? 0} repeat(s) marked as already-seen out of ${r.scanned ?? "?"} replies${r.dryRun ? " (dry run, nothing changed)" : ""}. They stay on the card page but are no longer fed to the agent.`, "info");
+        return;
+      }
       if (first === "thread" || first === "threads") {
         try {
           const r = await cli(["thread", "list", "--session", sid || "-", "--project", projectId()]);
