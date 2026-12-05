@@ -80,6 +80,21 @@ const ptrTxt = fs.existsSync(ptrC) ? fs.readFileSync(ptrC, "utf8") : "";
 ok(/"config":/.test(ptrTxt) && !/(pass|token|secret)\s*:\s*"/i.test(ptrTxt.replace(/secretsDir/g, "")), "the pointer contains paths, never a secret", ptrTxt.slice(0, 200));
 ok((fs.statSync(ptrC).mode & 0o777) === 0o600, "the pointer file is 0600", (fs.statSync(ptrC).mode & 0o777).toString(8));
 
+// --- 6. a sandbox may never become the machine pointer, and a stale pointer entry is ignored
+const REAL_PTR = path.join(process.env.XDG_CONFIG_HOME || path.join(os.homedir(), ".config"), "pi-notify-smart", "store.json");
+const before = fs.existsSync(REAL_PTR) ? fs.readFileSync(REAL_PTR, "utf8") : null;
+const leak = run(["store", "pointer"], { PI_NOTIFY_CONFIG: path.join(C, "config.json"), PI_NOTIFY_RUN_ROOT: C });
+ok(leak.json?.ok === false && /temp folder/i.test(leak.json?.reason || ""), "a /tmp store refuses to write the machine-wide pointer", JSON.stringify(leak.json).slice(0, 200));
+const after = fs.existsSync(REAL_PTR) ? fs.readFileSync(REAL_PTR, "utf8") : null;
+ok(before === after, "and the real ~/.config pointer is untouched by a sandbox run", before === after ? "unchanged" : "OVERWRITTEN");
+
+const STALE = path.join(SB, "stale");
+fs.mkdirSync(STALE, { recursive: true });
+const ptrStale = path.join(SB, "pointer-stale.json");
+fs.writeFileSync(ptrStale, JSON.stringify({ config: path.join(STALE, "config.json"), runRoot: STALE, cardsDir: "/tmp/pn-does-not-exist-12345/cards", tunnel: "/tmp/pn-does-not-exist-12345/tunnel.json" }));
+const w7 = run(["store", "where"], { PI_NOTIFY_STORE_POINTER: ptrStale });
+ok(w7.json?.store?.cards === path.join(STALE, "cards"), "a pointer entry pointing at a dead folder is ignored, not obeyed", w7.json?.store?.cards);
+
 console.log("\n== store migrate: a store created in the wrong place, moved to the right one ==");
 const STRAY = path.join(SB, "stray");
 const DST = path.join(SB, "dst");

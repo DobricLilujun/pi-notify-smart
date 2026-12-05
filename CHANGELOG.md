@@ -7,6 +7,10 @@
   (a plain terminal, a dev server, a different harness) used to silently create a second store
   inside the npm package folder - now it follows the pointer written by the service, so slash
   settings, the web page and the systemd service stay the same data.
+- **The pointer cannot be poisoned by a sandbox**: a store inside a temp folder (a test run, a
+  throwaway instance) refuses to write the machine-wide pointer, and a pointer entry that points into a
+  temp folder or at a folder that no longer exists is ignored (derived from the store root instead).
+  An isolated run that wants its own pointer declares it with `PI_NOTIFY_STORE_POINTER`.
 - **`/pi-notify-smart store where`** prints where the data actually lives and how it was found
   (`env` / `pointer` / `package`). `/pi-notify-smart store migrate [old-folder] [--force]` copies a
   store created in the wrong place into the configured one (config, inbox, state, timeline, cards,
