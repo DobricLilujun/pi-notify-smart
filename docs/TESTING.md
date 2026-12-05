@@ -8,6 +8,7 @@ release is only cut when all three layers are green. Nothing here touches a real
 layer 1  offline suites      8 files, 210 assertions        node test/all.mjs           (~40 s)
 layer 2  Docker E2E          30 checks, real SMTP+IMAP+LLM  node docker/e2e/run.mjs     (~6 min)
 layer 3  browser pass         ~20 checks in pi-web        (run by layer 2)
+           + store/paths suite: which store a process reads (9 suites total)
 ```
 
 ---
@@ -90,6 +91,13 @@ Playwright drives **pi-web in the container** the way a human would:
    `pending`);
 8. open `/timeline` → turn dots, per-project rows, and a session page with its cards.
 
+**Stage order matters.** The write-effect stage runs **before** the reply/injection stage: an injected
+reply starts a real model turn in that pi-web session (it can run for minutes), and a command typed into
+a busy session is received as prose instead of executed. The pass also has a time budget
+(`PN_BROWSER_BUDGET`, default 1260 s) that every wait helper clamps itself to, so a slow pass reports a
+failing check ("the human pass finished inside its time budget") instead of hanging until the harness
+kills it; python runs with `-u` so progress is never lost to buffering.
+
 **How the write commands are verified.** Reading a toast or a transcript line is fragile: pi-web
 re-renders, toasts disappear, and typing into a still-running turn can queue the text as prose. So a
 command that *changes* something is asserted on its **effect inside the agent container** — the pause
@@ -137,5 +145,9 @@ Real defects this laboratory caught during v1.3 — each one now has a named che
   `dx()` (command in the container), `probe()` (read a mailbox over IMAP), `threadOf()` and
   `tget()` (fetch a page) cover 90 % of what you need;
 - browser: add a `res("…", condition)` in `docker/e2e/browser_check.py`.
+- store location / env plumbing: `test/store.test.mjs` (it always sets its own `PI_NOTIFY_STORE_POINTER`,
+  so the suite never reads or writes the real `~/.config/pi-notify-smart/store.json`).
+- production smoke (real mailbox, real pi-web): `python3 scripts/production-smoke.py --dry` — read-only;
+  without `--dry` it really sends you one card and closes it again.
 
 A check that cannot be named in one readable sentence is two checks.

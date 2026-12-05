@@ -1,6 +1,6 @@
 {
   "name": "pi-notify-smart",
-  "version": "1.3.1",
+  "version": "1.3.2",
   "description": "pi-notify-smart: replyable email/SMS notifications for Pi with per-level routing, append threads, guided slash setup, and a per-session timeline (map view) for version/flow management.",
   "main": "cli.mjs",
   "bin": {
@@ -17,10 +17,12 @@
     "test:thread": "node test/thread.test.mjs",
     "test:timeline": "node test/timeline.test.mjs",
     "test:serve": "node test/serve.test.mjs",
+    "test:store": "node test/store.test.mjs",
     "prepack": "node scripts/audit-publish.mjs",
     "prepublishOnly": "node scripts/audit-publish.mjs",
     "audit:publish": "node scripts/audit-publish.mjs",
-    "timeline:index": "node cli.mjs timeline index"
+    "timeline:index": "node cli.mjs timeline index",
+    "smoke:prod": "python3 scripts/production-smoke.py --dry"
   },
   "keywords": [
     "pi",

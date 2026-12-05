@@ -73,8 +73,17 @@ no restart. The same command covers configuration, inspection and operations:
 /pi-notify-smart pause | resume    stop / restart automatic notifications
 /pi-notify-smart timeline [status|index --summarize|show <sid>]      the story of your Pi sessions
 /pi-notify-smart web               the links: settings page, timeline, open cards
+/pi-notify-smart store [where|migrate]        WHERE the data lives, and how to move a stray store
 /pi-notify-smart service [status|logs|start|stop|restart]            the notification service itself
 ```
+
+**Where the data lives.** One place resolves every path: `PI_NOTIFY_*` (systemd unit, `mcp.json`, a shell
+export) wins; otherwise the **store pointer** written by the service is followed; only as a last resort
+the package folder is used. That is what keeps a plain terminal, a dev server and the systemd service on
+*the same* inbox instead of quietly creating a second store inside the npm package folder. If a session
+ever reports an empty sender/receivers list, run `/pi-notify-smart store where` — it says which store that
+session is reading; `/pi-notify-smart store migrate [old-folder]` then copies that store into the right
+place (never overwriting unless you pass `--force`).
 
 Under the hood there is a `pi-notify-smart` binary, but you never need it by hand: it is what the
 **systemd service** (`serve`) and the **MCP server** (`mcp`) run, and what the slash command itself calls.

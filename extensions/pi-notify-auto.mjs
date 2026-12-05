@@ -40,7 +40,7 @@ const CLI =
   (fs.existsSync(path.join(HOME_PKG, "cli.mjs")) ? path.join(HOME_PKG, "cli.mjs") : path.join(os.homedir(), "pi-notify", "cli.mjs"));
 const NODE = process.env.PI_NOTIFY_NODE || process.execPath;
 const DEBUG = process.env.PI_NOTIFY_DEBUG_LOG || path.join(os.homedir(), ".pi", "agent", "extensions", "pi-notify-auto", "debug.log");
-const VERSION = "pkg-1.3.1";
+const VERSION = "pkg-1.3.2";
 
 const dbg = (m) => {
   try {
@@ -421,7 +421,7 @@ export default function (pi) {
   const CMD_DEF = {
     description: "All notification settings, from inside the session: setup | status | add | remove | auto | reminder | set-sender | accounts | test | pending | thread | close | ttl | pause | timeline | web | service (session level unless global|project|session is named)",
     getArgumentCompletions: (prefix) => {
-      const words = ["setup", "status", "thread", "close", "stop", "unset", "add", "remove", "add-receiver", "remove-receiver", "project", "global", "session", "auto", "light", "medium", "heavy", "off", "reminder", "set-sender", "accounts", "forget", "test", "pending", "ttl", "pause", "resume", "timeline", "web", "service", "help"];
+      const words = ["setup", "status", "thread", "close", "stop", "unset", "add", "remove", "add-receiver", "remove-receiver", "project", "global", "session", "auto", "light", "medium", "heavy", "off", "reminder", "set-sender", "accounts", "forget", "test", "pending", "ttl", "pause", "resume", "timeline", "web", "store", "service", "help"];
       const p = String(prefix || "");
       const parts = p.split(/\s+/);
       // second word of a receiver command: the level
@@ -570,7 +570,18 @@ Alternative without a dialog: /pi-notify-smart set-sender ${from} --pass-file ~/
           const r4 = await cli(remCmd);
           const r5 = autoMode ? await cli(["prefs", "auto", "--mode", autoMode, "--level", level, ...(key ? ["--key", key] : [])]) : null;
           if (r4 && r4.ok === false) say(`setup: reminders refused: ${r4.error}`, "warning");
-          const r3 = await cli(["prefs", "test", "--project", projectId(), ...(sid ? ["--session", sid] : [])]);
+          // the built-in test is a bonus, never a reason to lose the summary: an unreachable
+          // mailbox must not abort the wizard
+          let r3 = null;
+          let testErr = null;
+          try {
+            r3 = await cli(["prefs", "test", "--project", projectId(), ...(sid ? ["--session", sid] : [])], { timeoutMs: 45_000 });
+          } catch (e) {
+            const m = String((e && e.message) || e);
+            testErr = /SIGTERM|killed|timed out|ETIMEDOUT|ENOTFOUND|EAI_AGAIN/i.test(m)
+              ? "the mailbox did not answer in 45s (check host / port / network)"
+              : m.slice(0, 140);
+          }
           const s2 = await refreshStatus();
           say(`setup done — everything below was written on ${scopeTxt}.
 sender: ${r.from} via account ${r.account} (${smtpUser(r)})
@@ -578,7 +589,8 @@ receivers [${level}]: ${(s2?.receivers || []).join(", ")}
 reply mailbox watched: ${s2?.reply_mailbox || "imap off"}
 reminders [${level}]: ${reminderText(r4?.reminder || s2?.reminder)}
 intensity [${level}]: ${r5?.ok ? `${autoMode} (just set)` : s2?.auto?.mode || "medium"}
-test notification: ${r3?.delivered?.length ? "DELIVERED -> check your inbox and REPLY to it (a 2nd reply = append)" : `not delivered (${r3?.suppressed || (r3?.deliveries || []).map((d) => d.skipped || d.error).join(",")})`}
+test notification: ${r3?.delivered?.length ? "DELIVERED -> check your inbox and REPLY to it (a 2nd reply = append)" : `not delivered (${testErr || r3?.suppressed || (r3?.deliveries || []).map((d) => d.skipped || d.error).join(",") || "no channel configured yet"})`}
+  (the configuration itself IS written: /pi-notify-smart test retries it later)
 Next: /pi-notify-smart status · add receivers: /pi-notify-smart add <email> · reminders: /pi-notify-smart reminder 3 · timeline: http://<LAN>:8790/timeline`, "info");
         } catch (e) {
           say(`pi-notify-smart setup: ${e.message}`, "error");
@@ -699,7 +711,21 @@ light: long turns only | medium: default | heavy: every completed turn | off: ne
             say(`channel test (${chan}): ${JSON.stringify(r).slice(0, 200)}`, r?.email?.ok || r?.sms?.ok ? "info" : "warning");
             return;
           }
-          const r = await cli(["prefs", "test", "--project", projectId(), ...(sid ? ["--session", sid] : []), ...(f.msg ? ["--msg", String(f.msg)] : [])]);
+          let r = null;
+          let terr = null;
+          try {
+            r = await cli(["prefs", "test", "--project", projectId(), ...(sid ? ["--session", sid] : []), ...(f.msg ? ["--msg", String(f.msg)] : [])], { timeoutMs: 90_000 });
+          } catch (e) {
+            const m = String((e && e.message) || e);
+            terr = /SIGTERM|killed|timed out|ETIMEDOUT|ENOTFOUND|EAI_AGAIN/i.test(m)
+              ? "the mailbox did not answer in 90s (host / port / network, or the mailbox is down)"
+              : m.slice(0, 140);
+          }
+          if (!r) {
+            say(`pi-notify-smart test: the send did not finish — ${terr}.
+Check the rights with /pi-notify-smart status, the mailbox rights with /pi-notify-smart accounts.`, "error");
+            return;
+          }
           say(`pi-notify-smart test: ${r.delivered?.length ? `delivered via ${r.delivered.join("+")}` : `nothing (${r.suppressed || r.deliveries?.map((d) => d.skipped || d.error).join(",")})`} [${r.route?.scope} -> ${(r.route?.to || []).join(",")}]`, r.delivered?.length ? "info" : "warning");
           await refreshStatus();
         } catch (e) {
@@ -861,6 +887,38 @@ light: long turns only | medium: default | heavy: every completed turn | off: ne
             : `pi-notify-smart: ${r.error}`,
           r.ok ? "info" : "error",
         );
+        return;
+      }
+      if (first === "store" || first === "paths") {
+        // where the data actually is (and how to move a store that was created in the wrong place)
+        const what = String(tokens[1] || "where").toLowerCase();
+        try {
+          if (what === "migrate" || what === "move" || what === "pointer") {
+            const from = tokens[2] && !tokens[2].startsWith("--") ? tokens[2] : null;
+            const r = await cli(["store", what === "move" ? "migrate" : what, ...(from ? ["--from", from] : []), ...(tokens.includes("--force") ? ["--force"] : [])]);
+            if (what === "pointer") say(r.ok ? `store pointer written: ${r.pointer}` : `store pointer: ${r.reason}`, r.ok ? "info" : "warning");
+            else
+              say(
+                r.nothing
+                  ? r.nothing
+                  : `store moved: ${r.from}\n  -> ${r.to}   (config: ${r.config?.copied || JSON.stringify(r.config)})\n  pointer: ${r.pointer}\n  ${r.next}`,
+                "info",
+              );
+          } else {
+            const r = await cli(["store", "where"]);
+            const st = r.store || {};
+            say(`pi-notify-smart data (resolved from: ${st.source}):
+  config:   ${st.config}${st.configExists ? "" : "   (does not exist yet)"}
+  run root: ${st.runRoot}
+  secrets:  ${st.secretsDir}
+  inbox:    ${st.inbox}
+  state:    ${st.state}
+  timeline: ${st.timeline}
+  pointer:  ${st.pointer}${st.pointerExists ? "  (present)" : "  (none)"}`, "info");
+          }
+        } catch (e) {
+          say(`pi-notify-smart store: ${e.message}`, "error");
+        }
         return;
       }
       if (first === "web" || first === "pages" || first === "links") {

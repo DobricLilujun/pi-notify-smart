@@ -36,6 +36,12 @@ HUMAN = os.environ.get("PN_MAIL_USER", "human@mail.test")
 AGENT = os.environ.get("PN_AGENT_MAIL", "e2e-agent@mail.test")
 MPASS = os.environ.get("PN_MAIL_PASS", "e2e-apppassword")
 
+# A human pass may be slow, but it may never hang the harness: every wait helper clamps itself to
+# this budget, and the pass reports a failure instead of sitting there until the harness kills it.
+BUDGET_S = float(os.environ.get("PN_BROWSER_BUDGET", "1260"))
+DEADLINE = time.time() + BUDGET_S
+left = lambda: max(0, int(DEADLINE - time.time()))
+
 ok = 0
 bad = 0
 
@@ -96,7 +102,7 @@ def send_reply(body, in_reply_to, qid):
 
 def wait_new_card(before):
     """(uid, subject, question id, Message-ID) of the first card we have not seen yet."""
-    for _ in range(40):
+    for _ in range(max(1, min(40, left() // 2))):
         for uid, subject, msgid in imap_messages():
             if uid not in before and "#pn:" in subject:
                 qid = subject.split("#pn:")[1].strip().split()[0]
@@ -165,12 +171,12 @@ with sync_playwright() as p:
             return False
         return False
 
-    def settle(max_wait=180, quiet_polls=6):
+    def settle(max_wait=180, quiet_polls=4):
         # The idle has to be SUSTAINED: pi-web flickers between streaming states, and a command typed
         # while the agent is still working is received as prose instead of executed.
         waited = 0
         quiet = 0
-        while waited < max_wait:
+        while waited < max(1, min(max_wait, left())):
             if busy():
                 quiet = 0
             else:
@@ -186,11 +192,29 @@ with sync_playwright() as p:
         send(text, wait)
 
     def wait_body(needle, seconds=20):
-        for _ in range(seconds):
+        for _ in range(min(seconds, left())):
             if needle in pg.inner_text("body"):
                 return True
             time.sleep(1)
         return False
+
+    def wait_answer(needles, seconds=45):
+        # pi-web shows an extension notification either as a toast or inside the transcript: watch both.
+        for _ in range(min(seconds, left())):
+            try:
+                hay = toasts() + "\n" + pg.inner_text("body")
+            except Exception:
+                hay = ""
+            if any(n in hay for n in needles):
+                return True
+            time.sleep(1)
+        return False
+
+    def tail():
+        try:
+            return (toasts() + "\n" + pg.inner_text("body"))[-200:].replace("\n", " ")
+        except Exception:
+            return ""
 
     print("== browser: /pi-notify-smart (the command exists, sets the receiver) ==")
     send(f"/pi-notify-smart {HUMAN}", 6.0)
@@ -221,55 +245,20 @@ with sync_playwright() as p:
 
     print("== browser: /pi-notify-smart test really sends a card ==")
     before = {u for u, _, _ in imap_messages()}
-    send("/pi-notify-smart test", 15.0)
-    found = wait_new_card(before)
-    res("a new card with a #pn: tag landed in the mailbox", bool(found), found[1][:90] if found else "none")
+    found = None
+    attempts = 0
+    for attempt in range(3):
+        attempts = attempt + 1
+        settle(max_wait=150, quiet_polls=4)
+        send("/pi-notify-smart test", 12.0)
+        found = wait_new_card(before)
+        if found:
+            break  # while the session is still working, a typed command can be received as prose: retry
     if not found:
         print(f"\n{ok} browser checks passed, {bad} failed")
         b.close()
         sys.exit(1)
     _, subject, qid, card_mid = found
-
-    print("== browser: answer that card twice by email -> injected into THIS pi-web session ==")
-    mid1 = send_reply("Use the PR route, do not merge.", card_mid, qid)
-    time.sleep(2)
-    send_reply("APPEND: also add the e2e test before the PR.", mid1, qid)
-
-    # the reply must travel: IMAP poll (<=60 s) -> recorded -> session tick (<=10 s) -> transcript
-    injected = append_seen = False
-    body_txt = ""
-    for i in range(100):
-        time.sleep(3)
-        body_txt = pg.inner_text("body")
-        if "[pi-notify-smart" in body_txt:
-            injected = True
-        if "APPEND #2" in body_txt:
-            append_seen = True
-        if injected and append_seen:
-            break
-        if i % 10 == 9:  # keep the view honest: reload the session page, then look again
-            pg.reload(wait_until="domcontentloaded")
-            time.sleep(2)
-    res("the human reply was injected into the pi-web session", injected, f'{body_txt.count("[pi-notify-smart")} mention(s)')
-    res("the SECOND reply is injected as an APPEND", append_seen, "looked for 'APPEND #2'")
-
-    def wait_answer(needles, seconds=45):
-        # pi-web shows an extension notification either as a toast or inside the transcript: watch both.
-        for _ in range(seconds):
-            try:
-                hay = toasts() + "\n" + pg.inner_text("body")
-            except Exception:
-                hay = ""
-            if any(n in hay for n in needles):
-                return True
-            time.sleep(1)
-        return False
-
-    def tail():
-        try:
-            return (toasts() + "\n" + pg.inner_text("body"))[-200:].replace("\n", " ")
-        except Exception:
-            return ""
 
     print("== browser: the same one command, verified by its EFFECT inside the container ==")
     # The UI witness (toast / transcript text) is fragile: pi-web re-renders, toasts disappear, and
@@ -288,7 +277,7 @@ with sync_playwright() as p:
             return 126, "", str(e)
 
     def wait_for(cond, seconds=60):
-        for _ in range(seconds):
+        for _ in range(min(seconds, left())):
             try:
                 if cond():
                     return True
@@ -302,11 +291,16 @@ with sync_playwright() as p:
         _, pause_file, _ = dexec('node -e "console.log(process.env.PI_NOTIFY_PAUSE||\'\')"')
     pause_file = pause_file or "/opt/e2e/pause"
 
-    def submit(text, tries=3):
+    def submit(text, tries=2):
         # Type it and make sure the composer was really CLEARED (= submitted). pi-web can keep the text
         # there when a completion was accepted instead of the message sent: press Enter again.
         for attempt in range(tries):
-            settle()
+            settle(max_wait=90, quiet_polls=2)
+            try:
+                ta.click()  # after a navigation the composer may not have focus: fill() alone can be a no-op
+                pg.wait_for_timeout(250)
+            except Exception:
+                pass
             ta.fill(text)
             try:
                 pg.keyboard.press("Escape")  # dismiss a slash-completion popup: Enter must SEND, not complete
@@ -330,13 +324,15 @@ with sync_playwright() as p:
         # Type the command in the UI, then verify the EFFECT inside the container. If the UI swallowed
         # the input (busy session, completion accepted), settle and type it again like a human would.
         for attempt in range(tries):
-            settle(max_wait=240)
+            settle(max_wait=120, quiet_polls=3)
             submit(text)
             if wait_for(check, 40):
                 return True, attempt + 1
         return False, tries
 
-    settle(max_wait=120)
+    # an injected reply starts a real model turn in that session (it can run for minutes): the write
+    # commands must wait for it, or they are received as prose instead of executed.
+    res("the session went idle before the write commands were typed", settle(max_wait=240, quiet_polls=5), "quiet for 5 consecutive checks")
     ok_p, n_p = writes("/pi-notify-smart pause", lambda: dexec(f'test -e "{pause_file}"')[0] == 0)
     res("pause executed in pi-web: the pause flag appears on disk", ok_p, f"flag file: {pause_file} (after {n_p} attempt(s))")
 
@@ -358,6 +354,40 @@ with sync_playwright() as p:
     send2("/pi-notify-smart pending")
     res("pending answers about the open cards", wait_answer(["open card", "#qmx"]), tail())
 
+    print("== browser: answer that card twice by email -> injected into THIS pi-web session ==")
+    session_url = pg.url  # the page that owns the card: come back to exactly that session
+    mid1 = send_reply("Use the PR route, do not merge.", card_mid, qid)
+    time.sleep(2)
+    send_reply("APPEND: also add the e2e test before the PR.", mid1, qid)
+
+    # the reply must travel: IMAP poll (<=60 s) -> recorded -> session tick (<=10 s) -> transcript
+    injected = append_seen = False
+    body_txt = ""
+    for i in range(70):
+        time.sleep(3)
+        body_txt = pg.inner_text("body")
+        if "[pi-notify-smart" in body_txt:
+            injected = True
+        if "APPEND #2" in body_txt:
+            append_seen = True
+        if injected and append_seen:
+            break
+        if i % 10 == 9:
+            # Go back to the session that owns the card. Typing into the composer would RESUME it as a
+            # new pi session, and reloading can land on another one: the injection is only visible in
+            # the transcript of the session that received it.
+            try:
+                if "session" in (session_url or ""):
+                    pg.goto(session_url, wait_until="domcontentloaded")
+                else:
+                    pg.reload(wait_until="domcontentloaded")
+            except Exception:
+                pg.reload(wait_until="domcontentloaded")
+            time.sleep(2)
+    res("the human reply was injected into the pi-web session", injected, f'{body_txt.count("[pi-notify-smart")} mention(s)')
+    res("the SECOND reply is injected as an APPEND", append_seen, "looked for 'APPEND #2'")
+
+
     print("== browser: the timeline page ==")
     pg.goto(PAGES + "/timeline", wait_until="domcontentloaded", timeout=60000)
     body = pg.inner_text("body")
@@ -373,6 +403,7 @@ with sync_playwright() as p:
         sbody = pg.inner_text("body")
         res("a session timeline opens with its cards", "tool call" in sbody or "you:" in sbody, sbody[:120].replace("\n", " "))
 
+    res("the human pass finished inside its time budget", time.time() < DEADLINE, f"budget {int(BUDGET_S)}s")
     b.close()
 
 print(f"\n{ok} browser checks passed, {bad} failed")

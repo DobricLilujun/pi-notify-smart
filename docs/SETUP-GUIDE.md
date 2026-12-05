@@ -172,3 +172,31 @@ Once it is installed, you never touch `systemctl` again: from inside a Pi sessio
 /pi-notify-smart service restart     start it again after a change
 /pi-notify-smart pause | resume      stop the notifications without stopping the service
 ```
+
+### One store for every process
+
+The service, the slash command, the settings page and the MCP tools must read **the same** store, or a
+session will happily configure a rule the service never sees. One module resolves every path, in this
+order:
+
+1. `PI_NOTIFY_CONFIG`, `PI_NOTIFY_RUN_ROOT`, `PI_NOTIFY_SECRETS_DIR`, `PI_NOTIFY_INBOX`,
+   `PI_NOTIFY_STATE`, `PI_NOTIFY_TL`, `PI_NOTIFY_TL_INDEX`, `PI_NOTIFY_PAUSE` — the intentional choice
+   (the systemd unit sets them; `mcp.json` should too);
+2. the **store pointer** at `~/.config/pi-notify-smart/store.json`, written by the service at startup —
+   paths only, mode `0600`, never a secret. It exists so a shell that forgot the variables still lands on
+   the same data instead of creating a second store inside the npm package folder;
+3. the package folder, as a last resort (a fresh checkout).
+
+Check it from inside any session:
+
+```
+/pi-notify-smart store where         which store this session reads, and how it was found
+/pi-notify-smart store migrate [old-folder] [--force]     move a stray store into the configured one
+```
+
+Symptom of a split store: `/pi-notify-smart status` says *no sender / nobody notified* right after you
+configured everything on the settings page. Then `store where` will show a config under
+`.../node_modules/pi-notify-smart/` — fix it by exporting the variables in the shell that starts pi-web
+(put them **before** the "not interactive, return" guard in `~/.bashrc` if you also start sessions from
+scripts), or by running `store migrate`.
+

@@ -1,5 +1,28 @@
 # Changelog pi-notify-smart
 
+## 1.3.2 - 2026-12-04
+
+- **One store, no matter how you call it** (lib/store.mjs): every path is resolved in ONE place,
+  `PI_NOTIFY_*` > **store pointer** > package folder. A process that starts *without* the variables
+  (a plain terminal, a dev server, a different harness) used to silently create a second store
+  inside the npm package folder - now it follows the pointer written by the service, so slash
+  settings, the web page and the systemd service stay the same data.
+- **`/pi-notify-smart store where`** prints where the data actually lives and how it was found
+  (`env` / `pointer` / `package`). `/pi-notify-smart store migrate [old-folder] [--force]` copies a
+  store created in the wrong place into the configured one (config, inbox, state, timeline, cards,
+  secrets), refuses to overwrite unless `--force`, and writes the pointer afterwards.
+  CLI: `pi-notify-smart store where|pointer|migrate`.
+- **A dead mailbox can no longer hang anything**: SMTP and IMAP connects are bounded by
+  `email.connectTimeoutMs` (default 20s, `PI_NOTIFY_MAIL_TIMEOUT_MS`), and a send is additionally
+  bounded as a whole. `prefs test` used to sit for ~90s against an unreachable mailbox.
+- **`setup` no longer dies on its own built-in test**: if that test cannot deliver, the wizard still
+  prints the full "setup done" summary and says plainly that the mailbox did not answer. `test`
+  likewise reports "the mailbox did not answer in 90s" instead of `Command failed: ...`.
+- The one-shot CLI exits as soon as its output is flushed, instead of waiting for a lingering socket.
+- New offline suite `test/store.test.mjs` (26 assertions): pointer precedence, pointer refusal when
+  the store was not chosen on purpose, 0600 pointer with paths only, migrate (copy not move,
+  no-clobber, `--force`, migrate-onto-itself), and the bounded mail timeout.
+
 ## 1.3.1 - 2026-12-04
 
 - **Set up once, not per session**: `/pi-notify-smart setup` now writes the **global default**

@@ -22,7 +22,9 @@ import { getQuestion, recordReply, questionLink, baseUrl, TUNNEL_PATH, PAUSE_PAT
 import { pollEmailReplies } from "./lib/imap.mjs";
 import { resolveRoute, routeSummary, setProjectRoute, detectProjects, statusFor, setReceivers, muteLevel, removeReceiver, setSender, ensureAccount, listAccounts, parseFlags, ensureLevelsShape, describeSecret, setAuto, resolveAuto, autoTable, AUTO_MODE_NAMES, watchedMailboxes, setReminder, resolveReminder, REMINDER_LIMITS, setTtl, forgetAccount } from "./lib/routes.mjs";
 import { CONFIG_PATH, loadState, saveState } from "./lib/config.mjs";
+import { describeStore, writeStorePointer, PACKAGE_ROOT, POINTER_PATH, STORE_SOURCE, RUN_ROOT, SECRETS_DIR } from "./lib/store.mjs";
 import fs from "node:fs";
+import path from "node:path";
 import * as require_routes from "./lib/routes.mjs";
 import { spawn } from "node:child_process";
 
@@ -44,6 +46,39 @@ async function jsonArg() {
 }
 
 const show = (o) => console.log(JSON.stringify(o, null, 2));
+
+// copy one store into another (used by `store migrate`): never overwrites unless --force
+function copyStoreTree(fromDir, toDir, { force = false } = {}) {
+  const out = { copied: [], skipped: [], missing: [] };
+  if (!fs.existsSync(fromDir)) {
+    out.missing.push(fromDir);
+    return out;
+  }
+  fs.mkdirSync(toDir, { recursive: true });
+  for (const name of fs.readdirSync(fromDir)) {
+    const src = path.join(fromDir, name);
+    const st = fs.statSync(src);
+    if (st.isDirectory()) {
+      const nested = copyStoreTree(src, path.join(toDir, name), { force });
+      out.copied.push(...nested.copied.map((x) => path.join(name, x)));
+      out.skipped.push(...nested.skipped.map((x) => path.join(name, x)));
+      continue;
+    }
+    if (!st.isFile()) continue;
+    const dst = path.join(toDir, name);
+    if (fs.existsSync(dst) && !force) {
+      out.skipped.push(name);
+      continue;
+    }
+    fs.mkdirSync(path.dirname(dst), { recursive: true });
+    fs.copyFileSync(src, dst);
+    try {
+      fs.chmodSync(dst, st.mode & 0o777);
+    } catch {}
+    out.copied.push(name);
+  }
+  return out;
+}
 
 async function readStdin() {
   if (process.stdin.isTTY) return "";
@@ -160,6 +195,10 @@ switch (mode) {
       setInterval(scan, 300_000);
       console.log(`reminder scan every 5min (default every ${REM.intervalMin ?? 30}min, ${Math.max(0, (REM.maxTotal ?? 5) - 1)} reminders/card; per level: prefs reminder --level … --max N)`);
     }
+    // Remember where this store lives: a terminal that forgot PI_NOTIFY_* then still finds the
+    // same data instead of quietly creating a second store inside the npm package folder.
+    const ptr = writeStorePointer();
+    console.log(ptr.ok ? `store pointer: ${ptr.pointer} -> ${ptr.wrote.config}` : `store pointer: ${ptr.reason}`);
     console.log("Ctrl+C to quit");
     await new Promise(() => {});
     break;
@@ -348,6 +387,60 @@ switch (mode) {
       break;
     }
     console.error("usage: cli.mjs prefs status|set|add|remove|stop|live|unset|set-sender|account|accounts|auto|test|migrate [--level session|project|global] [--key ID] [--to a@x,b@x] [--from 'Pi <a@x>'] [--account N] [--smtp-host H --smtp-port P --smtp-user U] [--imap-host H --imap-user U] [--creds-stdin]\n  auto: prefs auto [light|medium|heavy|off|<seconds>] [--min-sec N --min-tools M]");
+    process.exit(1);
+  }
+  case "store": {
+    // where does the data live, and how to move a store that was created in the wrong place
+    const sub = rest[0] || "where";
+    const f = parseFlags(rest.slice(1));
+    if (sub === "where" || sub === "which") {
+      show({ ok: true, store: describeStore(), source: STORE_SOURCE, pointer: POINTER_PATH });
+      break;
+    }
+    if (sub === "pointer") {
+      const r = writeStorePointer({ force: f.force === true });
+      show(r.ok ? { ok: true, ...r } : { ok: false, ...r, hint: "set PI_NOTIFY_CONFIG / PI_NOTIFY_RUN_ROOT (or run this next to the store) first" });
+      break;
+    }
+    if (sub === "migrate") {
+      const from = f.from ? path.resolve(f.from) : PACKAGE_ROOT;
+      const to = RUN_ROOT;
+      if (path.resolve(from) === path.resolve(to)) {
+        show({ ok: true, nothing: `this store IS ${to}`, store: describeStore() });
+        break;
+      }
+      const moved = { config: null, run: null, secrets: null };
+      // config.json lives next to the old store root, the rest under the run root
+      const srcConfig = path.join(from, "config.json");
+      if (fs.existsSync(srcConfig)) {
+        if (fs.existsSync(CONFIG_PATH) && f.force !== true) moved.config = { skipped: "a config.json already exists here (use --force to overwrite)" };
+        else {
+          fs.mkdirSync(path.dirname(CONFIG_PATH), { recursive: true });
+          fs.copyFileSync(srcConfig, CONFIG_PATH);
+          moved.config = { copied: CONFIG_PATH };
+        }
+      } else moved.config = { missing: srcConfig };
+      for (const name of ["inbox.json", "state.json", "timeline.json", "timeline-index.json", "cards", "secrets"]) {
+        const src = path.join(from, name);
+        if (!fs.existsSync(src)) continue;
+        const dst = name === "secrets" ? SECRETS_DIR : path.join(to, name);
+        if (fs.statSync(src).isDirectory()) {
+          const r = copyStoreTree(src, dst, { force: f.force === true });
+          moved[name] = r;
+        } else {
+          if (fs.existsSync(dst) && f.force !== true) moved[name] = { skipped: [name] };
+          else {
+            fs.mkdirSync(path.dirname(dst), { recursive: true });
+            fs.copyFileSync(src, dst);
+            moved[name] = { copied: [dst] };
+          }
+        }
+      }
+      const ptr = writeStorePointer({ force: f.force === true });
+      show({ ok: true, from, to, config: CONFIG_PATH, moved, pointer: ptr.ok ? ptr.pointer : `not written: ${ptr.reason}`, next: "point PI_NOTIFY_* at this store (systemd unit, mcp.json, ~/.bashrc) so every process agrees" });
+      break;
+    }
+    console.error('usage: cli.mjs store [where | pointer [--force] | migrate [--from <dir>] [--force]]');
     process.exit(1);
   }
   case "pending":
@@ -614,3 +707,10 @@ switch (mode) {
     console.error("mode inconnu:", mode);
     process.exit(1);
 }
+
+// A one-shot command is over. A lingering handle (a failed IMAP connect, an idle SMTP transport,
+// a timer) must not keep this process alive for a minute and a half: whoever called us (the
+// extension inside a session) is waiting. The long-running modes stay; everything else leaves as
+// soon as its output is flushed.
+const LONG_RUNNING = new Set(["mcp", "serve", "tunnel", "poll"]);
+if (!LONG_RUNNING.has(mode)) process.stdout.write("", () => process.exit(process.exitCode || 0));
