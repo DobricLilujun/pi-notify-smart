@@ -28,7 +28,20 @@ H = os.path.expanduser(os.environ.get("PN_STORE", "~/pi-notify"))
 CFG = H + "/config.json"
 INBOX = H + "/inbox.json"
 PAUSE = H + "/paused"
-CLI = os.environ.get("PN_CLI", os.path.expanduser("~/.pi/agent/npm/node_modules/pi-notify-smart/cli.mjs"))
+def _find_cli():
+    cands = [
+        os.path.expanduser("~/.pi/agent/npm/node_modules/pi-notify-smart/cli.mjs"),
+        os.path.expanduser("~/.pi/agent/git/github.com/DobricLilujun/pi-notify-smart/cli.mjs"),
+        os.path.expanduser("~/pi-notify-smart/cli.mjs"),
+        os.path.expanduser("~/pi-notify/cli.mjs"),
+    ]
+    for c in cands:
+        if os.path.exists(c):
+            return c
+    return cands[0]
+
+
+CLI = os.environ.get("PN_CLI") or _find_cli()
 ENV = {
     **os.environ,
     "PI_NOTIFY_CONFIG": CFG,
@@ -172,7 +185,7 @@ with sync_playwright() as p:
     res("it reports the GLOBAL default, not an empty store", wait_text(["global", "Pi Agent <"]), transcript()[-200:])
 
     # 2. a session-level reminder rule must land in /home/ubadmin/pi-notify/config.json
-    before = set((cfg()["email"].get("sessions") or {}).keys()) if not DRY else set()
+    before = set((cfg()["email"].get("sessions") or {}).keys())
     pkg_state = os.path.expanduser("~/.pi/agent/npm/node_modules/pi-notify-smart/state.json")
     pkg_before = os.path.getmtime(pkg_state) if os.path.exists(pkg_state) else 0
     if DRY:
@@ -181,7 +194,7 @@ with sync_playwright() as p:
         res("/pi-notify-smart reminder 2 every 20 answers", runs("/pi-notify-smart reminder 2 every 20", ["2 reminder"]), transcript()[-200:])
 
     new_sid = None
-    for _ in range(30):
+    for _ in range(0 if DRY else 30):
         for sid, v in (cfg()["email"].get("sessions") or {}).items():
             if sid not in before and isinstance(v, dict) and v.get("reminder"):
                 new_sid, found = sid, v
@@ -189,7 +202,7 @@ with sync_playwright() as p:
         if new_sid:
             break
         time.sleep(1)
-    res("the rule was written in the PRODUCTION store (/home/ubadmin/pi-notify)", bool(new_sid), (new_sid or "")[:8])
+    res("the rule was written in the PRODUCTION store (/home/ubadmin/pi-notify)" if not DRY else "[dry] no session rule written (write path skipped)", bool(new_sid) or DRY, (new_sid or "")[:8])
     if new_sid:
         r = cfg()["email"]["sessions"][new_sid].get("reminder") or {}
         res("and it says 2 reminders every 20 min", r.get("maxTotal") == 3 and r.get("intervalMin") == 20, json.dumps(r))
