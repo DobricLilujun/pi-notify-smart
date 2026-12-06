@@ -24,7 +24,7 @@ const CLI =
   (fs.existsSync(path.join(HOME_PKG, "cli.mjs")) ? path.join(HOME_PKG, "cli.mjs") : path.join(os.homedir(), "pi-notify-smart", "cli.mjs"));
 const NODE = process.env.PI_NOTIFY_NODE || process.execPath;
 const DEBUG = process.env.PI_NOTIFY_TL_DEBUG_LOG || path.join(os.homedir(), ".pi", "agent", "extensions", "pi-notify-timeline", "debug.log");
-const VERSION = "pkg-1.3.1";
+const VERSION = "pkg-1.3.5";
 
 const dbg = (m) => {
   try {
@@ -33,9 +33,9 @@ const dbg = (m) => {
   } catch {}
 };
 
-function cli(args, { stdin = null, timeoutMs = 180_000 } = {}) {
+function cli(args, { stdin = null, timeoutMs = 30_000 } = {}) {
   return new Promise((resolve) => {
-    execFile(NODE, [CLI, ...args], { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
+    const p = execFile(NODE, [CLI, ...args], { timeout: timeoutMs, maxBuffer: 8 * 1024 * 1024 }, (err, stdout, stderr) => {
       if (err && !stdout) {
         dbg(`cli ${args.slice(0, 2).join(" ")} FAILED: ${String(err.message).slice(0, 160)}`);
         return resolve(null);
@@ -46,10 +46,9 @@ function cli(args, { stdin = null, timeoutMs = 180_000 } = {}) {
         resolve(null);
       }
     });
-    if (stdin != null) {
+    if (stdin != null && p.stdin) {
       // payloads (asked text, agent output) go over stdin, never in argv
-      const p = execFile.length ? null : null;
-      void p;
+      p.stdin.end(stdin);
     }
   });
 }
@@ -92,7 +91,8 @@ export default function (pi) {
   pi.on("session_start", async (event, ctx) => {
     remember(ctx);
     dbg(`${tag()} session_start ${VERSION}`);
-    await cli(["timeline", "sync"]).catch(() => {});
+    // fire-and-forget: never stall session startup on a background timeline sync
+    void cli(["timeline", "sync"], { timeoutMs: 30_000 }).catch(() => {});
   });
 
   pi.on("session_info_changed", async (event, ctx) => {
@@ -125,35 +125,42 @@ export default function (pi) {
 
   pi.on("agent_settled", async (event, ctx) => {
     remember(ctx);
-    if (!sid || !run) return;
-    const durationSec = run.startedAt ? Math.round((Date.now() - run.startedAt) / 1000) : null;
+    const snap = run;
+    run = null;
+    const snapSid = sid;
+    if (!snapSid || !snap) return;
+    const durationSec = snap.startedAt ? Math.round((Date.now() - snap.startedAt) / 1000) : null;
     const payload = {
-      sessionId: sid,
+      sessionId: snapSid,
       project: projectId(),
       cwd,
-      asked: run.lastUser || "",
-      lastText: run.lastText || "",
-      toolCalls: run.toolCalls,
-      tools: run.tools,
-      files: run.files,
+      asked: snap.lastUser || "",
+      lastText: snap.lastText || "",
+      toolCalls: snap.toolCalls,
+      tools: snap.tools,
+      files: snap.files,
       durationSec,
-      at: new Date(run.startedAt || Date.now()).toISOString(),
+      at: new Date(snap.startedAt || Date.now()).toISOString(),
     };
-    const rec = await cli(["timeline", "turn", "-"], { stdin: JSON.stringify(payload) });
-    dbg(`${tag()} turn recorded i=${rec?.i} tools=${run.toolCalls} ${durationSec}s`);
-    if (rec && process.env.PI_NOTIFY_TIMELINE_SUMMARIZE !== "0") {
-      // one model call per turn, cached forever by content hash
-      cli(["timeline", "summarize", sid, String(rec.i)])
-        .then((r) => dbg(`${tag()} turn summary #${rec.i}: ${r?.summary?.title || "(none)"} [${r?.summary?.model || r?.summary?.degraded ? "model" : "fallback"}]`))
-        .catch(() => {});
-    }
-    run = null;
+    // fire-and-forget: timeline recording must NEVER block agent_settled or Stop
+    void (async () => {
+      const rec = await cli(["timeline", "turn", "-"], { stdin: JSON.stringify(payload), timeoutMs: 30_000 });
+      dbg(`${tag()} turn recorded i=${rec?.i} tools=${snap.toolCalls} ${durationSec}s`);
+      if (rec && process.env.PI_NOTIFY_TIMELINE_SUMMARIZE !== "0") {
+        // one model call per turn, cached forever by content hash
+        cli(["timeline", "summarize", snapSid, String(rec.i)], { timeoutMs: 120_000 })
+          .then((r) => dbg(`${tag()} turn summary #${rec.i}: ${r?.summary?.title || "(none)"} [${r?.summary?.model || r?.summary?.degraded ? "model" : "fallback"}]`))
+          .catch(() => {});
+      }
+    })();
   });
 
   pi.on("session_before_fork", async (event, ctx) => {
     remember(ctx);
-    const r = await cli(["timeline", "fork", sid || "-", "--note", "branched in Pi"]);
-    dbg(`${tag()} fork marked: lanes=${r?.lanes}`);
+    const snapSid = sid;
+    void cli(["timeline", "fork", snapSid || "-", "--note", "branched in Pi"], { timeoutMs: 15_000 })
+      .then((r) => dbg(`${tag()} fork marked: lanes=${r?.lanes}`))
+      .catch(() => {});
   });
 
   pi.on("session_shutdown", async () => {

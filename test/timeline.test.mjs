@@ -180,5 +180,23 @@ console.log("\n== the timeline web pages (same service, /timeline) ==");
   srv.server.close();
 }
 
+// Regression (1.3.5): timeline extension must write+close stdin and never block agent_settled / Stop
+{
+  const extSrc = fs.readFileSync(new URL("../extensions/pi-notify-timeline.mjs", import.meta.url), "utf8");
+  ok(/p\.stdin\.end\(stdin\)/.test(extSrc), "timeline extension writes and closes child stdin (no 180s EOF hang)");
+  ok(/void\s*\(async\s*\(\)\s*=>\s*\{[\s\S]{0,160}cli\(\s*\[\s*"timeline"\s*,\s*"turn"/.test(extSrc), "agent_settled runs timeline turn CLI inside fire-and-forget async IIFE");
+  const handlers = {};
+  const fakePi = { on: (ev, fn) => { handlers[ev] = fn; } };
+  const extMod = await import("../extensions/pi-notify-timeline.mjs");
+  extMod.default(fakePi);
+  const fakeCtx = { cwd: "/tmp/pn-tl-ext-test", sessionManager: { getSessionId: () => "sid-tl-nonblock", getSessionName: () => "tl-nonblock" } };
+  const t0 = Date.now();
+  await handlers.session_start({}, fakeCtx);
+  await handlers.before_agent_start({}, fakeCtx);
+  await handlers.agent_settled({}, fakeCtx);
+  const elapsed = Date.now() - t0;
+  ok(elapsed < 1000, "timeline session_start + agent_settled return immediately without blocking", `elapsed=${elapsed}ms`);
+}
+
 console.log(`\n== ${n - fails.length} ok / ${fails.length} FAIL ==`);
 process.exit(fails.length ? 1 : 0);

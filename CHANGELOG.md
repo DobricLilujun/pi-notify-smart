@@ -1,5 +1,16 @@
 # Changelog pi-notify-smart
 
+## 1.3.5 - fix 3-minute freeze after every turn / Stop
+
+Found in production: after any turn ended (or when clicking Stop in pi-web), the session stayed busy
+for 3 minutes and could not send new messages or stop immediately.
+
+- `extensions/pi-notify-timeline.mjs`: `cli()` spawned `cli.mjs timeline turn -` without capturing
+  the child handle or writing/closing `stdin`, so the child hung waiting for EOF until the 180s
+  timeout killed it — and `agent_settled` awaited it. Fixed by writing `p.stdin.end(stdin)` with a
+  30s default timeout, and making `session_start`, `agent_settled`, and `session_before_fork`
+  fire-and-forget so timeline recording never blocks the UI or Stop.
+
 ## 1.3.4 - a command to tidy repeats recorded before the guard
 
 1.3.3 stopped *new* repeats from being fed to the agent, but the replies a card already had stay pending,
