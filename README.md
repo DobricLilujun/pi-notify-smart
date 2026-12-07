@@ -229,7 +229,7 @@ pi list · pi remove npm:pi-notify-smart · pi -e npm:pi-notify-smart   # one in
 ## Testing
 
 ```bash
-npm test                       # 10 suites, ~460 assertions, all in sandboxes (~2 min)
+npm test                       # 10 suites, 465 assertions, all in sandboxes (~2 min)
 node docker/e2e/run.mjs        # Docker laboratory: real SMTP+IMAP, isolated Pi + pi-web, 30 checks
 ```
 

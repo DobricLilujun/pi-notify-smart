@@ -37,11 +37,11 @@ jobs:
     environment: npm-publish
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v5
+      - uses: actions/checkout@v7
 
       # NOTE: no `registry-url:` here. It writes a token-less _authToken line into the
       # temporary .npmrc, which makes npm skip the OIDC flow and fail with ENEEDAUTH.
-      - uses: actions/setup-node@v6
+      - uses: actions/setup-node@v7
         with:
           node-version: "22"
 
@@ -49,7 +49,8 @@ jobs:
       # that ships an older npm must not silently break the release.
       - name: require npm >= 11.5.1
         run: |
-          npm install --no-save --global npm@11.15.0
+          npm install -g npm@11.15.0
+          hash -r
           node -e '
             const v = (s) => s.split("-")[0].split(".").map(Number);
             const [maj, min] = v(require("child_process").execSync("npm -v", {encoding:"utf8"}).trim());
