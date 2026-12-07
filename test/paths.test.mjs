@@ -7,11 +7,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { seedConfig } from "./fixture.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SB = fs.mkdtempSync(path.join(os.tmpdir(), "pn-paths-"));
-const CFG = path.join(SB, "config.json");
-fs.copyFileSync(path.join(ROOT, "config.json"), CFG);
+const CFG = seedConfig(SB);
 const PORT = Number(process.env.PN_TEST_PORT || 8888);
 
 const ENV = {
@@ -96,7 +96,8 @@ const runSync = (cfgFile, extra, routeProject = null) => {
 
 // 1) DEFAULT_TO alone = SUGGESTION: nobody is notified (requirement: 'without /notify, nobody')
 const CFG2 = path.join(SB, "config2.json");
-fs.copyFileSync(path.join(ROOT, "config.json"), CFG2);
+seedConfig(SB, { secretsDir: path.join(SB, "secrets") });
+fs.copyFileSync(path.join(SB, "config.json"), CFG2);
 const a = runSync(CFG2, { PI_NOTIFY_DEFAULT_TO: "solo@example.com" });
 t(a.sync && a.sync.level === "suggestion" && a.route.notify === false, "env DEFAULT_TO alone notifies nobody (suggestion only)");
 const c2a = JSON.parse(fs.readFileSync(CFG2, "utf8"));
@@ -104,7 +105,7 @@ t(!c2a.email.projects?.["proj-mcp"], "env alone does NOT create a project rule b
 
 // 2) LEVEL=project = explicit choice in the MCP UI -> project rule enabled + account + sender
 const CFG3 = path.join(SB, "config3.json");
-fs.copyFileSync(path.join(ROOT, "config.json"), CFG3);
+fs.copyFileSync(path.join(SB, "config.json"), CFG3);
 const b = runSync(CFG3, {
   PI_NOTIFY_LEVEL: "project",
   PI_NOTIFY_DEFAULT_TO: "m1@example.com,m2@example.com",
@@ -130,7 +131,7 @@ t(!JSON.stringify(c3).includes("env-secret"), "no clear-text secret in config.js
 
 // 3) LEVEL=global = explicit choice -> global level enabled
 const CFG4 = path.join(SB, "config4.json");
-fs.copyFileSync(path.join(ROOT, "config.json"), CFG4);
+fs.copyFileSync(path.join(SB, "config.json"), CFG4);
 const c = runSync(CFG4, { PI_NOTIFY_LEVEL: "global", PI_NOTIFY_DEFAULT_TO: "all@example.com" });
 t(c.route.notify === true && c.route.scope === "global" && c.route.to[0] === "all@example.com", "LEVEL=global enables the global level (all of Pi)");
 
@@ -149,6 +150,25 @@ t(c.route.notify === true && c.route.scope === "global" && c.route.to[0] === "al
   t(out.includes("psmart_notify"), "`pi-notify-smart mcp` serves the MCP tools over stdio (bin path)", out.slice(0, 160));
   t(/psmart_(ask|pending|get_reply)/.test(out), "every tool carries the pi-notify-smart name", (out.match(/psmart_[a-z_]+/g) || []).join(","));
   p.kill("SIGKILL");
+}
+
+// the suites must run from a FRESH CLONE: no suite may read the developer's gitignored
+// config.json (it exists only on this laptop and holds real accounts)
+{
+  const dir = path.join(ROOT, "test");
+  const suites = fs.readdirSync(dir).filter((f) => /\.test\.mjs$/.test(f));
+  const offenders = suites.filter((f) => {
+    const s = fs.readFileSync(path.join(dir, f), "utf8");
+    return /ROOT,\s*["']config\.json["']/.test(s) || /homedir\(\)\s*\+\s*["']\/pi-notify-smart\/config\.json/.test(s);
+  });
+  t(offenders.length === 0, "no suite depends on the developer's config.json", offenders.join(","));
+  t(fs.existsSync(path.join(ROOT, "test", "fixtures", "config.base.json")), "the committed fixture exists (CI can run the suite)");
+  for (const f of ["global.smtp.txt", "global.imap.txt"]) {
+    const p = path.join(ROOT, "test", "fixtures", "store", f);
+    t(fs.existsSync(p) && (fs.statSync(p).mode & 0o777) === 0o600, `fixture secret ${f} exists with mode 0600`);
+  }
+  const fx = JSON.parse(fs.readFileSync(path.join(ROOT, "test", "fixtures", "config.base.json"), "utf8"));
+  t(/^file:.*test\/fixtures\/store\//.test(fx.email.passRef) && !fx.email.to.join().includes("gmail"), "the fixture carries fake recipients + fake file: secrets only", fx.email.passRef);
 }
 
 srv.kill("SIGTERM");

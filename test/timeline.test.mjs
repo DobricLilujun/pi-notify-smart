@@ -14,6 +14,7 @@ delete process.env.PI_NOTIFY_STORE_POINTER;
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { FIXTURE } from "./fixture.mjs";
 
 const SB = process.env.PI_NOTIFY_RUN_ROOT;
 const SD = process.env.PI_NOTIFY_SESSIONS_DIR;
@@ -22,7 +23,7 @@ fs.mkdirSync(SD, { recursive: true });
 fs.writeFileSync(process.env.PI_NOTIFY_INBOX, JSON.stringify({ questions: [], replies: [] }));
 fs.writeFileSync(process.env.PI_NOTIFY_STATE, "{}");
 {
-  const src = JSON.parse(fs.readFileSync(os.homedir() + "/pi-notify-smart/config.json", "utf8"));
+  const src = JSON.parse(fs.readFileSync(FIXTURE, "utf8"));
   src.timeline = { ...(src.timeline || {}), enabled: true, summarize: false }; // deterministic summaries in tests
   src.web.port = 8798;
   fs.writeFileSync(process.env.PI_NOTIFY_CONFIG, JSON.stringify(src, null, 2));

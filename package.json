@@ -1,6 +1,6 @@
 {
   "name": "pi-notify-smart",
-  "version": "1.4.0",
+  "version": "1.4.1",
   "description": "pi-notify-smart: replyable email/SMS notifications for Pi with per-level routing, append threads, guided slash setup, and a per-session timeline (map view) for version/flow management.",
   "main": "cli.mjs",
   "bin": {

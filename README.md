@@ -229,7 +229,7 @@ pi list · pi remove npm:pi-notify-smart · pi -e npm:pi-notify-smart   # one in
 ## Testing
 
 ```bash
-npm test                       # 8 suites, 210 assertions, all in sandboxes (~40 s)
+npm test                       # 10 suites, ~460 assertions, all in sandboxes (~2 min)
 node docker/e2e/run.mjs        # Docker laboratory: real SMTP+IMAP, isolated Pi + pi-web, 30 checks
 ```
 
@@ -239,6 +239,15 @@ requirement → check map, and the bugs it caught: **[docs/TESTING.md](docs/TEST
 Publishing guard: `npm run audit:publish` (runs on `prepack`) refuses any tarball containing
 `config.json`, `secrets/`, `inbox*.json`, `state.json`, logs, or real-secret / personal-data signatures.
 The screenshots above are rendered from synthetic data for exactly that reason.
+
+The suites need nothing from the machine: they seed `test/fixtures/config.base.json` (committed,
+fake credentials), never your gitignored `config.json` — a clean clone runs them too.
+
+## Releasing
+
+`git tag v1.4.1 && git push origin v1.4.1` — GitHub Actions publishes it to npm with **trusted
+publishing (OIDC)**: no npm token anywhere, provenance included, and the workflow re-runs the
+suite + the audit first. One-time setup and the identity chain: **[docs/PUBLISHING.md](docs/PUBLISHING.md)**.
 
 Ad-hoc checks without Pi:
 

@@ -11,3 +11,4 @@ cards/
 *.log
 NOTES-PERSONNEL.md
 scripts/audit-denylist.local.json
+.pi/

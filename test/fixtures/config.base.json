@@ -1,0 +1,130 @@
+{
+  "language": "en",
+  "llm": {
+    "provider": "auto",
+    "model": "auto",
+    "temperature": 0.2,
+    "timeoutMs": 90000
+  },
+  "sms": {
+    "enabled": false,
+    "endpoint": "https://smsapi.free-mobile.fr/sendmsg",
+    "user": "",
+    "pass": "",
+    "maxLength": 480,
+    "maxLengthZh": 240,
+    "policy": "always",
+    "mode": "ping",
+    "includeLink": false,
+    "pingMaxLength": 90
+  },
+  "email": {
+    "enabled": true,
+    "from": "Pi Agent <agent@example.com>",
+    "to": [
+      "vous@example.com"
+    ],
+    "host": "smtp.gmail.com",
+    "port": 587,
+    "secure": false,
+    "user": "agent@example.com",
+    "attachCardImage": false,
+    "imap": {
+      "enabled": true,
+      "host": "imap.gmail.com",
+      "port": 993,
+      "secure": true,
+      "user": "agent@example.com",
+      "mailbox": "INBOX",
+      "passRef": "file:/home/ubadmin/pi-notify-smart/test/fixtures/store/global.imap.txt",
+      "insecureTls": false
+    },
+    "policy": "all",
+    "showWebButtons": true,
+    "replyMode": "email",
+    "optionsAsButtons": false,
+    "autoReplyText": "Yes — continue as planned.",
+    "showRawOutput": true,
+    "accounts": {},
+    "inlineCard": false,
+    "projects": {},
+    "continueReplyText": "Additional requirement: ",
+    "global": {
+      "enabled": false,
+      "to": [
+        "vous@example.com"
+      ]
+    },
+    "sessions": {},
+    "passRef": "file:/home/ubadmin/pi-notify-smart/test/fixtures/store/global.smtp.txt"
+  },
+  "card": {
+    "renderImage": false,
+    "width": 780,
+    "chrome": "google-chrome",
+    "theme": "light",
+    "font": "\"Avenir Next\",\"Segoe UI\",Roboto,\"Helvetica Neue\",\"Noto Sans CJK SC\",\"PingFang SC\",Arial,sans-serif"
+  },
+  "rateLimit": {
+    "maxPerWindow": 8,
+    "windowMinutes": 20
+  },
+  "web": {
+    "port": 8790,
+    "baseUrl": "http://YOUR-LAN-IP:8790",
+    "adminToken": "",
+    "ttlMinutes": 120,
+    "enabled": true
+  },
+  "notify": {
+    "oneEmailPerSession": true,
+    "perSessionCooldownSec": 90,
+    "reuseOpenQuestion": true,
+    "reminder": {
+      "enabled": true,
+      "intervalMin": 30,
+      "maxTotal": 5
+    },
+    "thread": {
+      "enabled": true,
+      "maxAppends": 20,
+      "closeKeywords": [
+        "#close",
+        "#stop",
+        "#end",
+        "close",
+        "terminer"
+      ],
+      "resendOnAppend": false,
+      "dropRepeats": true
+    },
+    "ack": {
+      "enabled": true,
+      "throttleSec": 45
+    },
+    "progress": {
+      "enabled": true,
+      "firstMin": 8,
+      "everyMin": 20,
+      "maxCards": 4
+    },
+    "halted": {
+      "enabled": true,
+      "afterMin": 4
+    },
+    "images": {
+      "enabled": true,
+      "maxImages": 3,
+      "maxMbPerImage": 1.5,
+      "maxTotalMb": 3,
+      "autoDetect": false
+    }
+  },
+  "timeline": {
+    "enabled": true,
+    "summarize": true,
+    "maxSessionFileMb": 24,
+    "retentionDays": 0,
+    "liveTurns": true
+  }
+}

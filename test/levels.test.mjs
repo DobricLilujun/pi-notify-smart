@@ -6,11 +6,11 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { seedConfig } from "./fixture.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SANDBOX = fs.mkdtempSync(path.join(os.tmpdir(), "pn-levels-"));
-const CFG = path.join(SANDBOX, "config.json");
-fs.copyFileSync(path.join(ROOT, "config.json"), CFG);
+const CFG = seedConfig(SANDBOX);
 
 const ENV = {
   ...process.env,
@@ -84,7 +84,7 @@ ok(status().sender_account === "gmail-these" && status().reply_mailbox_watched =
 
 console.log("\n== notification gate (core) ==");
 fs.rmSync(CFG, { force: true });
-fs.copyFileSync(path.join(ROOT, "config.json"), CFG);
+seedConfig(SANDBOX);
 const gated = cli(["notify", JSON.stringify({ project: "unknown-project-xyz", session_id: "sid-xyz", status: "done", task_goal: "g", result: "r", output: "o" })]);
 ok(["no_receiver", "muted"].includes(gated.suppressed) && gated.delivered.length === 0 && gated.model == null, "no active level -> no notification, no LLM call", JSON.stringify(gated).slice(0, 250));
 const wrongUser = cli(["prefs", "set-sender", "--level", "session", "--key", SID, "--from", "these@these.com", "--account", "acct-a", "--smtp-host", "smtp.gmail.com", "--smtp-user", "autre@gmail.com", "--creds-stdin"], JSON.stringify({ smtpPass: "x" }));
@@ -100,7 +100,7 @@ console.log("\n== extension /notify command ==");
 // the extension spawns cli.mjs inheriting process.env: it must be isolated here too
 Object.assign(process.env, ENV);
 fs.rmSync(CFG, { force: true });
-fs.copyFileSync(path.join(ROOT, "config.json"), CFG);
+seedConfig(SANDBOX);
 const EXT_PKG = path.join(ROOT, "extensions", "pi-notify-auto.mjs");
 const EXT = fs.existsSync(EXT_PKG) ? EXT_PKG : path.join(os.homedir(), ".pi", "agent", "extensions", "pi-notify-auto", "index.mjs");
 const mod = await import(EXT);

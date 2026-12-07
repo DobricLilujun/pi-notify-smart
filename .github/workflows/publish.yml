@@ -1,0 +1,95 @@
+name: publish
+
+# One door for releases too: push a version tag and the package goes out, built from
+# exactly this commit, with provenance. No npm token exists anywhere on any machine.
+#
+#   git tag v1.4.0 && git push origin v1.4.0        ->  npm publish pi-notify-smart@1.4.0
+#
+# The trust lives on the npm side (npmjs.com -> package -> Settings -> Trusted publishing):
+# the package only accepts a publish whose OIDC identity is
+#   repo    DobricLilujun/pi-notify-smart
+#   branch  main
+#   file    publish.yml
+#   env     npm-publish
+# Change any of those four in the workflow and npm will reject the publish.
+
+on:
+  push:
+    tags:
+      - "v*"
+
+# OIDC needs id-token. contents:read keeps the checkout working under a restrictive
+# default; jobs:default keeps every other scope read-only.
+permissions:
+  contents: read
+  id-token: write
+  actions: read
+  attestations: write
+
+concurrency:
+  group: publish-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    # the environment must exist in the repository (Settings -> Environments -> npm-publish);
+    # with required reviewers it is also the human gate before anything reaches npm
+    environment: npm-publish
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v5
+
+      # NOTE: no `registry-url:` here. It writes a token-less _authToken line into the
+      # temporary .npmrc, which makes npm skip the OIDC flow and fail with ENEEDAUTH.
+      - uses: actions/setup-node@v6
+        with:
+          node-version: "22"
+
+      # trusted publishing needs npm >= 11.5.1 (Node >= 22.14). Pin it: a runner image
+      # that ships an older npm must not silently break the release.
+      - name: require npm >= 11.5.1
+        run: |
+          npm install --no-save --global npm@11.15.0
+          node -e '
+            const v = (s) => s.split("-")[0].split(".").map(Number);
+            const [maj, min] = v(require("child_process").execSync("npm -v", {encoding:"utf8"}).trim());
+            if (maj < 11 || (maj === 11 && min < 5)) { console.error("npm is too old for trusted publishing"); process.exit(1); }
+          '
+          npm -v
+          node -v
+
+      # the tag is the release: v1.4.0 must match package.json, or the run stops here
+      - name: the tag matches package.json
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          case "$tag" in v[0-9]*) ;; *) echo "tag must look like v1.2.3 (got $tag)"; exit 1;; esac
+          pkg="$(node -p "require('./package.json').version")"
+          if [ "v$pkg" != "$tag" ]; then echo "tag $tag != package.json $pkg"; exit 1; fi
+          echo "releasing pi-notify-smart@$pkg"
+
+      - name: install dev dependencies
+        run: npm ci
+
+      # the same offline suite that runs on the laptop: 10 sandboxed suites, no network,
+      # no real store (test/all.mjs points PI_NOTIFY_* and PI_CONFIG_DIR at a sandbox)
+      - name: offline test suite
+        run: timeout 900 npm test
+
+      # no secret and no personal data may leave the package (runs again inside prepack)
+      - name: publish audit
+        run: npm run audit:publish
+
+      # trusted publishing generates provenance itself: no --provenance flag, no NODE_AUTH_TOKEN
+      - name: publish to npm
+        run: npm publish
+
+      - name: it is on the registry
+        run: |
+          pkg="$(node -p "require('./package.json').version")"
+          for i in 1 2 3 4 5 6; do
+            if node -e "require('child_process').execSync('npm view pi-notify-smart@'"'"'$pkg'"'"' version',{stdio:'inherit'})"; then
+              echo "pi-notify-smart@$pkg is live"; exit 0
+            fi
+            sleep 10
+          done
+          echo "pi-notify-smart@$pkg not visible on the registry yet"; exit 1
