@@ -3,6 +3,7 @@
 import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
+import http from "node:http";
 import { execFileSync } from "node:child_process";
 
 const SB = fs.mkdtempSync(path.join(os.tmpdir(), "pn-status-"));
@@ -692,6 +693,41 @@ console.log("\n== status-card switches: one door, per-level resolution ==");
   t(resolveImages(loadConfig(), "proj-sw", null).maxImages === 1, "resolveImages reads the project rule back");
   const rLevel = setNotifyPref(CFGF, "planet", null, "ack", {});
   t(!rLevel.ok, "an unknown level is refused");
+}
+
+// SMS credentials as a REFERENCE (file:/env:), never clear text in config.json:
+// the Free Mobile key used to sit in config.json in the clear while the mail passwords did not.
+{
+  const { storeSecret, dropSecret } = await import("../lib/secrets.mjs");
+  const { sendSms } = await import("../lib/notify.mjs");
+  const refPass = storeSecret("test-sms-pass", "REFPASS123");
+  const refUser = storeSecret("test-sms-user", "REFUSER");
+  t(/^file:/.test(refPass) && (fs.statSync(refPass.slice(5)).mode & 0o777) === 0o600, "the SMS reference is a 0600 file");
+
+  let seenQuery = "";
+  const srv = await new Promise((res) => {
+    const s = http.createServer((req, r) => {
+      seenQuery = new URL(req.url, "http://x").search;
+      r.writeHead(200, { "content-type": "application/json" });
+      r.end('{"ok":true}');
+    });
+    s.listen(0, "127.0.0.1", () => res(s));
+  });
+  const cfgSms = {
+    sms: { enabled: true, endpoint: `http://127.0.0.1:${srv.address().port}/sms`, user: refUser, pass: refPass, maxLength: 480, pingMaxLength: 90 },
+    rateLimit: { maxPerWindow: 8, windowMinutes: 20 },
+  };
+  const s1 = await sendSms("hello", cfgSms);
+  const q = new URLSearchParams(seenQuery);
+  t(s1.ok === true && q.get("user") === "REFUSER" && q.get("pass") === "REFPASS123", "file:/env: SMS credentials are resolved before sending", JSON.stringify({ code: s1.code, user: q.get("user") }));
+  t(!JSON.stringify(cfgSms.sms).includes("REFPASS123"), "config keeps only the reference (no clear key)");
+  const s2 = await sendSms("hello", { ...cfgSms, sms: { ...cfgSms.sms, pass: "file:/nonexistent/pn-secret.txt" } });
+  t(s2.ok === false && /credentials missing/.test(s2.error || ""), "an unreadable secret file = missing credentials, not a bogus send", JSON.stringify(s2));
+  const s3 = await sendSms("hello", { ...cfgSms, sms: { ...cfgSms.sms, user: "PLAINUSER", pass: "PLAINPASS" } });
+  t(s3.ok === true && new URLSearchParams(seenQuery).get("pass") === "PLAINPASS", "a plain value still works (backward compatible)");
+  srv.close();
+  dropSecret(refPass);
+  dropSecret(refUser);
 }
 
 fs.rmSync(SB, { recursive: true, force: true });
