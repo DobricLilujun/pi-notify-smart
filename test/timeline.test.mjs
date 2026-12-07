@@ -129,29 +129,10 @@ ok(ov.totals.sessions === 1 && ov.totals.cards === 1, "totals reported");
 const ci = TL.cardTurnIndex(sid, tlv.cards[0].created);
 ok(ci >= 0 && ci < 4, "a card can be pinned to the turn that was running", JSON.stringify({ ci }));
 
-console.log("\n== the real Pi sessions parse too (read-only, no summary) ==");
-const realDir = path.join(os.homedir(), ".pi", "agent", "sessions");
-if (fs.existsSync(realDir)) {
-  const real = TL.discoverSessions(realDir);
-  ok(real.length > 5, `real sessions discovered: ${real.length}`);
-  const biggest = real.slice().sort((a, b) => b.size - a.size)[0];
-  TL.writeTL({ v: 1, sessions: {}, turns: {}, summaries: {}, live: {}, cards: {} });
-  fs.writeFileSync(process.env.PI_NOTIFY_TL_INDEX, JSON.stringify({ v: 1, files: {} }));
-  const rr = await TL.indexAll({ cfg, summarize: false, limit: 12, dir: realDir });
-  ok(rr.indexed >= 5, `12 real sessions indexed: ${rr.indexed}`, JSON.stringify(rr).slice(0, 200));
-  const ov2 = TL.overview();
-  ok(ov2.totals.turns > 20 && ov2.projects.length >= 1, `turns found in real sessions: ${ov2.totals.turns}, projects: ${ov2.projects.length}`);
-  const anyTurn = Object.values(TL.readTL().turns)[0][0];
-  ok(!!anyTurn && !!anyTurn.asked && typeof anyTurn.toolCalls === "number", "a real turn produced a card (asked + toolCalls)", JSON.stringify(anyTurn).slice(0, 220));
-  ok(biggest.size > 0, `largest real session: ${(biggest.size / 1e6).toFixed(1)} MB`);
-} else {
-  console.log("  (no real sessions directory, skipped)");
-}
-
 console.log("\n== the timeline web pages (same service, /timeline) ==");
 {
-  // repart d'un store qui contient le fixture + 12 sessions reelles deja indexes
-  // le bloc "sessions reelles" a remis le store a zero : on re-indexe le fixture (force)
+  // the sandbox store holds the fixture only (the real-session pass below runs AFTER the web
+  // checks, so these assertions are the same on any machine, clone or CI runner)
   await TL.indexAll({ cfg, summarize: false, dir: SD, force: true });
   TL.recordLiveTurn({ sessionId: sid, project: "mygame", cwd: "/tmp/fixture/proj/mygame", asked: "fix the flaky test", lastText: "flaky test fixed", toolCalls: 4, tools: { bash: 3, edit: 1 }, files: ["test/flaky.mjs"], durationSec: 95 });
   TL.syncCards(cfg);
@@ -175,7 +156,7 @@ console.log("\n== the timeline web pages (same service, /timeline) ==");
   ok(/tool call\(s\)/.test(r.body), "chips show the tool-call count");
   r = await get("/api/timeline/overview");
   const ovj = JSON.parse(r.body);
-  ok(ovj.projects?.length >= 1 && ovj.totals.turns > 20, "the JSON API returns the overview", JSON.stringify(ovj.totals));
+  ok(ovj.projects?.length >= 1 && ovj.totals.turns === 4, "the JSON overview matches the sandbox fixture (no dependency on ~/.pi/agent/sessions)", JSON.stringify(ovj.totals));
   r = await get(`/api/timeline/${sid}`);
   const sj = JSON.parse(r.body);
   ok(sj.turns.length >= 4 && sj.cards.length === 1, "the JSON API returns one session with its cards", JSON.stringify({ t: sj.turns.length, c: sj.cards.length }));
@@ -200,6 +181,29 @@ console.log("\n== the timeline web pages (same service, /timeline) ==");
   await handlers.agent_settled({}, fakeCtx);
   const elapsed = Date.now() - t0;
   ok(elapsed < 1000, "timeline session_start + agent_settled return immediately without blocking", `elapsed=${elapsed}ms`);
+}
+
+// LAST, read-only: a machine that has real Pi sessions proves the parser on real data.
+// After the web checks on purpose: indexing real sessions would change the sandbox store.
+console.log("\n== real Pi sessions parse too (read-only, extra check on a dev machine) ==");
+{
+  const realDir = path.join(os.homedir(), ".pi", "agent", "sessions");
+  if (fs.existsSync(realDir)) {
+    const real = TL.discoverSessions(realDir);
+    ok(real.length > 5, `real sessions discovered: ${real.length}`);
+    const biggest = real.slice().sort((a, b) => b.size - a.size)[0];
+    TL.writeTL({ v: 1, sessions: {}, turns: {}, summaries: {}, live: {}, cards: {} });
+    fs.writeFileSync(process.env.PI_NOTIFY_TL_INDEX, JSON.stringify({ v: 1, files: {} }));
+    const rr = await TL.indexAll({ cfg, summarize: false, limit: 12, dir: realDir });
+    ok(rr.indexed >= 5, `12 real sessions indexed: ${rr.indexed}`, JSON.stringify(rr).slice(0, 200));
+    const ov2 = TL.overview();
+    ok(ov2.totals.turns > 20 && ov2.projects.length >= 1, `turns found in real sessions: ${ov2.totals.turns}, projects: ${ov2.projects.length}`);
+    const anyTurn = Object.values(TL.readTL().turns)[0][0];
+    ok(!!anyTurn && !!anyTurn.asked && typeof anyTurn.toolCalls === "number", "a real turn produced a card (asked + toolCalls)", JSON.stringify(anyTurn).slice(0, 220));
+    ok(biggest.size > 0, `largest real session: ${(biggest.size / 1e6).toFixed(1)} MB`);
+  } else {
+    console.log("  (no real sessions directory, skipped)");
+  }
 }
 
 console.log(`\n== ${n - fails.length} ok / ${fails.length} FAIL ==`);

@@ -164,8 +164,14 @@ t(c.route.notify === true && c.route.scope === "global" && c.route.to[0] === "al
   t(offenders.length === 0, "no suite depends on the developer's config.json", offenders.join(","));
   t(fs.existsSync(path.join(ROOT, "test", "fixtures", "config.base.json")), "the committed fixture exists (CI can run the suite)");
   for (const f of ["global.smtp.txt", "global.imap.txt"]) {
-    const p = path.join(ROOT, "test", "fixtures", "store", f);
-    t(fs.existsSync(p) && (fs.statSync(p).mode & 0o777) === 0o600, `fixture secret ${f} exists with mode 0600`);
+    t(fs.existsSync(path.join(ROOT, "test", "fixtures", "store", f)), `fixture secret ${f} is committed`);
+    // git stores the executable bit only, so the committed file cannot be 0600: what must be
+    // 0600 is the copy INSIDE the sandbox (and that is what the code reads through file:)
+    const sbox = fs.mkdtempSync(path.join(os.tmpdir(), "pn-fixture-"));
+    seedConfig(sbox);
+    const p = path.join(sbox, "secrets", f);
+    t(fs.existsSync(p) && (fs.statSync(p).mode & 0o777) === 0o600, `the seeded copy of ${f} has mode 0600`);
+    fs.rmSync(sbox, { recursive: true, force: true });
   }
   const fx = JSON.parse(fs.readFileSync(path.join(ROOT, "test", "fixtures", "config.base.json"), "utf8"));
   t(/^file:.*test\/fixtures\/store\//.test(fx.email.passRef) && !fx.email.to.join().includes("gmail"), "the fixture carries fake recipients + fake file: secrets only", fx.email.passRef);

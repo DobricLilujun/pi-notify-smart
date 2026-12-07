@@ -53,7 +53,10 @@ const ok = (c, label, extra = "") => {
   }
 };
 
-const EXT = path.join(os.homedir(), "pi-notify-smart", "extensions", "pi-notify-auto.mjs");
+// the extension of THIS checkout: hardcoding ~/pi-notify-smart breaks an npm-installed copy
+// or a clone placed anywhere else
+const ROOT = path.resolve(import.meta.dirname, "..");
+const EXT = path.join(ROOT, "extensions", "pi-notify-auto.mjs");
 const mod = await import(EXT);
 const CMD = "pi-notify-smart";
 let cmds = {};
