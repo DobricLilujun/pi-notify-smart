@@ -122,6 +122,11 @@ you configure the mailboxes **once**, then only add receivers, remove them, or a
 /pi-notify-smart reminder 0 | off        never remind / reminders off for this level
 /pi-notify-smart reminder global 1       the default for all of Pi   (project <n> for the project)
 /pi-notify-smart reminder default        remove the override, inherit again
+/pi-notify-smart ack on|off|throttle 90  the "✓ Got it" receipt card sent once per reply of yours
+/pi-notify-smart progress on|off|first 8|every 20|max 4   the "⏳ Ongoing" card for long-running turns
+/pi-notify-smart halted on|off|after 4   the loud-red "❗ Interrupted" alert when a turn stalls
+/pi-notify-smart images on|off|max 3|mb 1.5|mbtotal 3|detect  inline screenshots inside cards
+                                         (every one of the four also accepts global|project|session)
 ```
 
 **Intensity** is orthogonal (per level, same precedence): `auto light` (turns ≥ 3 min) · `medium`
@@ -160,6 +165,20 @@ tapped five times, cannot inject five turns. Set `notify.thread.dropRepeats: fal
 every repeat delivered; `notify.thread.maxAppends` (default 20) is the hard stop for one thread. Cards
 that already collected repeats before this existed: `/pi-notify-smart thread dedupe` marks them (add
 `dry` to just look), so they stop waking the agent.
+
+## Reassurance cards, a live status bar, inline images
+
+Every outbound card belongs to exactly one of **three families** - the family decides the colour:
+
+| family | when | look |
+|---|---|---|
+| **⚠️ ACTION NEEDED** | a decision, a failure, or an interrupted turn | crimson band `#B4232A` |
+| **🔔 REMINDER** | reminder resends, `✓ Got it` receipts, `⏳ Ongoing` progress | slate-blue band `#3F5C8C` |
+| **✅ DONE** | the task finished | green band `#2E7D52` |
+
+While a session works, Pi Web shows a tiny one-line status (key `pi-notify-smart`): `📤 summarizing & sending…`, then a countdown while it waits for your reply (`⏳ waiting reply [██████░░░░] 18m/30m · next reminder 12m (1/5)`), then a brief `✓ reply received`. It never blocks the interface.
+
+For the moments a decision depends on something you must SEE (a screenshot, a plot, a diff render): pass `images: ["/abs/path.png"]` to `notify` (the MCP tool has the same field). Accepted images are copied into the store, embedded **inside the email** (CID - readable on a phone) and shown on the card page. Caps: 3 images, 1.5 MB each, 3 MB total; anything dropped is named with its reason, never silently.
 
 ## Timeline: the story of your sessions
 

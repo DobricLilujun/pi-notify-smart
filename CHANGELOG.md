@@ -1,5 +1,24 @@
 # Changelog pi-notify-smart
 
+## 1.4.0 - three card families, reassurance cards, a live status bar, and inline images
+
+**Three card families** (one place decides colour/icon/subject - `lib/card.mjs`):
+- ⚠️ **ACTION NEEDED** (crimson `#B4232A`): `decision`, `failure`, and the new `halted` alert - only these expect a reply.
+- 🔔 **REMINDER** (slate-blue `#3F5C8C`): reminder resends (band `🔁 reminder n/max`), `ack` receipts and `progress` cards - information only, no reply expected.
+- ✅ **DONE** (green `#2E7D52`): the task finished.
+
+**Reassurance while you are away**:
+- `ack`: one short "✓ Got it" receipt per recorded reply, quoting your words (skipped for duplicates/paused, throttled 45s).
+- `progress`: while a turn keeps running, an "⏳ Ongoing" card after 8 min, then every 20 min, max 4 per turn - it quotes the reply that started the work, the elapsed time, the current step and the last steps. Heartbeat: `state.json beats[]` + `cli.mjs beat`, written fire-and-forget by the extension.
+- `halted`: if a running turn stops heartbeating (4 min) or reports an error, exactly ONE loud-red "❗ Interrupted - go back to Pi" card per turn. A clean finish never triggers it.
+- Reminder resends now render through the SAME card template (they used a plain HTML fragment).
+
+**Pi Web live status bar** (`ctx.ui.setStatus("pi-notify-smart", …)`): while sending `🔔 pi-notify-smart · 📤 summarizing & sending…`; while waiting for your reply a compact countdown `⏳ waiting reply [██████░░░░] 18m/30m · next reminder 12m (1/5)` refreshed locally every 30 s; a 4 s `✓ reply received` then it clears. Never blocks Stop/turns.
+
+**Inline verification images**: `notify images:[paths]` (MCP: same field) copies accepted files into the store under the card id, embeds them IN the email (CID) and on the card page (token-checked). Caps: 3 images / 1.5 MB each / 3 MB total - anything dropped is named with its reason on the card.
+
+**One door for every switch**: `/pi-notify-smart ack|progress|halted|images [on|off|throttle N|first N|every N|max N|after N|mb N|mbtotal N|detect|default] [global|project|session]`; the settings page mirrors them and shows the effective values; `status` prints them too.
+
 ## 1.3.5 - fix 3-minute freeze after every turn / Stop
 
 Found in production: after any turn ended (or when clicking Stop in pi-web), the session stayed busy

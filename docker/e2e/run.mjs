@@ -330,7 +330,7 @@ await check("browser pass (playwright): slash command, reply, append, timeline",
     encoding: "utf8",
     maxBuffer: 16e6,
     timeout: 1_500_000,  // the sustained-idle pacing makes the human pass slower than it looks
-    env: { ...process.env, PN_MAIL_USER: HUMAN_MAIL, PN_MAIL_PASS: MAIL_PASS, PN_SMTP_PORT: "11025", PN_IMAP_PORT: "11143", PN_AGENT_MAIL: AGENT_MAIL, PN_E2E_COMPOSE: "docker/e2e/compose.yml", PN_E2E_ROOT: ROOT },
+    env: { ...process.env, PN_MAIL_USER: HUMAN_MAIL, PN_MAIL_PASS: MAIL_PASS, PN_SMTP_PORT: "11025", PN_IMAP_PORT: "11143", PN_AGENT_MAIL: AGENT_MAIL, PN_E2E_COMPOSE: "docker/e2e/compose.yml", PN_E2E_ROOT: ROOT, PN_PI_MODULES: PI_MODULES, PN_PI_AGENT: PI_AGENT },
   });
   process.stdout.write(r.stdout || "");
   if (r.status !== 0) {

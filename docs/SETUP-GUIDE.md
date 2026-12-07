@@ -181,6 +181,28 @@ own wording in Settings, but keep it obviously canned - a button that says "cont
 your last turn" gets mistaken for a new requirement. `notify.thread.maxAppends` (default 20) is the hard
 stop for one thread.
 
+## Status cards, the Pi Web status bar, inline images
+
+Everything the extension sends belongs to one of three families - ⚠️ ACTION NEEDED (decision / failure / interrupted, crimson), 🔔 REMINDER (reminders, receipts, ongoing, slate-blue), ✅ DONE (green). Only ACTION cards expect a reply.
+
+Three reassurance cards, each switchable per level (`session` > `project` > `global`):
+
+```
+/pi-notify-smart ack on|off|throttle <sec>       "✓ Got it" receipt for every reply you send (default on, 45 s throttle)
+/pi-notify-smart progress on|off|first 8|every 20|max 4   "⏳ Ongoing" card while a turn keeps running (default on)
+/pi-notify-smart halted on|off|after <min>       red "❗ Interrupted - go back to Pi" when a turn stalls (default on, 4 min)
+```
+
+Pi Web shows a small live line next to the composer (`🔔 pi-notify-smart …`) with a reminder countdown while a card waits for you; it disappears when you reply or the card closes.
+
+To put a screenshot or plot **inside** the email (you can be anywhere - no laptop needed):
+
+```
+/pi-notify-smart images on|off|max 3|mb 1.5|mbtotal 3|detect
+```
+
+and the agent passes `images: ["/abs/path.png"]` when it notifies. Files over the caps are dropped and the card says exactly which and why.
+
 ## One store for every process
 
 The service, the slash command, the settings page and the MCP tools must read **the same** store, or a

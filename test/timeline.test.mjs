@@ -7,6 +7,9 @@ process.env.PI_NOTIFY_INBOX = "/tmp/pn-tl/inbox.json";
 process.env.PI_NOTIFY_STATE = "/tmp/pn-tl/state.json";
 process.env.PI_NOTIFY_CONFIG = "/tmp/pn-tl/config.json";
 process.env.PI_NOTIFY_SESSIONS_DIR = "/tmp/pn-tl/sessions";
+// never inherit a production CARDS_DIR from the developer shell (this machine exports it!)
+process.env.PI_NOTIFY_CARDS_DIR = "/tmp/pn-tl/cards";
+delete process.env.PI_NOTIFY_STORE_POINTER;
 
 import fs from "node:fs";
 import path from "node:path";

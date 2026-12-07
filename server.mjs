@@ -28,6 +28,10 @@ const taskSchema = {
   question: z.string().optional().describe("the exact question asked to the human, whether a decision is needed"),
   options: z.array(z.string()).optional().describe("options offered to the human"),
   artifacts: z.array(z.string()).optional().describe("files, URLs, commits produced"),
+  images: z
+    .array(z.string())
+    .optional()
+    .describe("absolute paths of images the human must SEE (screenshots, plots): they are embedded IN the email and shown on the card page (caps: notify.images)"),
   notes: z.string().optional().describe("additional context"),
   hard_requirement: z
     .string()

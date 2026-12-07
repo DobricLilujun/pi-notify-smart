@@ -5,6 +5,9 @@ process.env.PI_NOTIFY_STATE = "/tmp/pn-thread-state.json";
 process.env.PI_NOTIFY_RUN_ROOT = "/tmp/pn-thread";
 process.env.PI_NOTIFY_CONFIG = "/tmp/pn-thread-config.json";
 delete process.env.PI_NOTIFY_PAUSE;
+// never inherit a production CARDS_DIR from the developer shell (this machine exports it!)
+process.env.PI_NOTIFY_CARDS_DIR = "/tmp/pn-thread/cards";
+delete process.env.PI_NOTIFY_STORE_POINTER;
 
 import fs from "node:fs";
 import os from "node:os";
@@ -150,6 +153,42 @@ const runset = await postFollow("/settings", { action: "reminder_set", level: "g
 ok(/reminders must be/.test(runset.body), "an absurd count is refused by the form too", runset.body.slice(-200));
 await postFollow("/settings", { action: "reminder_unset", level: "global" });
 ok(!loadConfig().email?.global?.reminder, "POST reminder_unset removes the override again");
+const cs = await postFollow("/settings", { action: "cards_set", level: "global", pref: "ack", sc_throttle: "10" });
+ok(/ack of global: receipt on \(throttle 10s\)/.test(cs.body), "POST cards_set writes the receipt policy from the settings page", cs.body.slice(-200));
+const coff = await postFollow("/settings", { action: "cards_off", level: "global", pref: "ack" });
+ok(/receipt off/.test(coff.body), "POST cards_off disables the receipt card", coff.body.slice(-200));
+const cun = await postFollow("/settings", { action: "cards_unset", level: "global", pref: "ack" });
+ok(/ack of global: back to default/.test(cun.body), "POST cards_unset resets the switch", cun.body.slice(-200));
+ok(/Effective at GLOBAL level/.test((await get("/settings")).body), "the settings page shows the EFFECTIVE status-card values");
+
+console.log("\n== web: verification images are served token-checked, traversal refused ==");
+{
+  const { stageImages } = await import("../lib/card.mjs");
+  const { CARDS_DIR } = await import("../lib/config.mjs");
+  const fsx = await import("node:fs");
+  const pathx = (await import("node:path")).default;
+  const src = pathx.join(SB, "shot.png");
+  const pngBytes = Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c6300010000050001" + "0d0a2db40000000049454e44ae426082", "hex");
+  fsx.writeFileSync(src, pngBytes);
+  const q4 = newQuestion({ project: "webdemo", question: "check this screenshot?", note: "img test", ttlMinutes: 120, sessionId: "sid-img", route: ROUTE, kind: "decision", autoReply: "yes go" });
+  const staged = stageImages([src], { qid: q4.id, cfg: loadConfig() });
+  ok(staged.staged.length === 1, "stageImages copies the screenshot into the store under the card id", JSON.stringify(staged));
+  updateQuestion(q4.id, { images: staged.staged.map((s) => ({ name: s.name, orig: s.orig, bytes: s.bytes })) });
+  const pageI = await get(`/q/${q4.id}?t=${q4.token}`);
+  ok(pageI.status === 200 && pageI.body.includes(`/i/${q4.id}/img-1.png?t=${q4.token}`), "the card page shows the verification image", pageI.body.slice(0, 150));
+  const imgR = await fetch(`http://127.0.0.1:${PORT}/i/${q4.id}/img-1.png?t=${q4.token}`);
+  const got = Buffer.from(await imgR.arrayBuffer());
+  ok(imgR.status === 200 && imgR.headers.get("content-type") === "image/png" && got.equals(pngBytes), "/i serves the exact bytes with the right type for the card token", `${imgR.status} ${imgR.headers.get("content-type")}`);
+  const badTok = await fetch(`http://127.0.0.1:${PORT}/i/${q4.id}/img-1.png?t=WRONG`);
+  ok(badTok.status === 404, "a wrong token cannot read the image (404)", badTok.status);
+  const noTok = await fetch(`http://127.0.0.1:${PORT}/i/${q4.id}/img-1.png`);
+  ok(noTok.status === 404, "no token, no image (404)", noTok.status);
+  const triv = await fetch(`http://127.0.0.1:${PORT}/i/${q4.id}/..%2Fconfig.json`);
+  ok(triv.status === 404 || triv.status === 400, "path traversal on the image route is refused", triv.status);
+  const foreign = await fetch(`http://127.0.0.1:${PORT}/i/nope/img-1.png?t=${q4.token}`);
+  ok(foreign.status === 404, "an unknown card id on the image route is 404", foreign.status);
+  ok(fsx.existsSync(pathx.join(CARDS_DIR, q4.id, "img-1.png")), "the served file is the store copy (never the original path)");
+}
 
 console.log("\n== CLI: thread list / show / close ==");
 const { execFileSync } = await import("node:child_process");

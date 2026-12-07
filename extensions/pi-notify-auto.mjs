@@ -30,6 +30,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import { createStatusBarController } from "../lib/statusbar.mjs";
 
 // Portable paths: the extension may live inside the pi-notify package (installed with `pi install`)
 // or in ~/.pi/agent/extensions/pi-notify-auto. `pi-notify` resolves from the package, otherwise ~/pi-notify.
@@ -40,7 +41,7 @@ const CLI =
   (fs.existsSync(path.join(HOME_PKG, "cli.mjs")) ? path.join(HOME_PKG, "cli.mjs") : path.join(os.homedir(), "pi-notify", "cli.mjs"));
 const NODE = process.env.PI_NOTIFY_NODE || process.execPath;
 const DEBUG = process.env.PI_NOTIFY_DEBUG_LOG || path.join(os.homedir(), ".pi", "agent", "extensions", "pi-notify-auto", "debug.log");
-const VERSION = "pkg-1.3.5";
+const VERSION = "pkg-1.4.0";
 
 const dbg = (m) => {
   try {
@@ -160,6 +161,10 @@ const HELP = [
   "/pi-notify-smart global <emails>       all of Pi           (/pi-notify-smart global stop)",
   "/pi-notify-smart auto light|medium|heavy|off   intensity of automatic notifications (aliases: light, medium, heavy, off)",
   "/pi-notify-smart reminder <n> [every <min>] [off|on|default]   reminders of an unanswered card (0 = never; add global|project|session for that level)",
+  "/pi-notify-smart ack [on|off|throttle <sec>|default] [global|project|session]   'Got it' receipt card for each of your replies",
+  "/pi-notify-smart progress [on|off|first <min>|every <min>|max <n>|default] [global|project|session]   'Ongoing' card while a long turn runs",
+  "/pi-notify-smart halted [on|off|after <min>|default] [global|project|session]   red 'Interrupted' alert when a running turn stalls",
+  "/pi-notify-smart images [on|off|max <n>|mb <mb>|mbtotal <mb>|detect|nodetect|default] [global|project|session]   inline screenshots inside cards",
   "/pi-notify-smart thread                open card(s) of this session + their replies (a card is a THREAD)",
   "/pi-notify-smart close [<qid>]         close the card(s): stops the reminder emails",
   "/pi-notify-smart set-sender <email> [--session|--project|--global] [--account name]  sender + mailbox rights",
@@ -183,10 +188,71 @@ export default function (pi) {
   let sid = null;
   let notifyState = null; // cache of the effective routing {notify, scope, receivers}
   let hintShown = false;
+  let lastInjectedReply = null; // human reply that triggered the upcoming turn (quoted on progress cards)
+  let lastUi = null; // latest ctx.ui for Pi Web native status bar updates
   const tag = () => `sid=${sid || "?"} proj=${cwd ? path.basename(cwd) : "?"}`;
+
+  const statusBar = createStatusBarController({
+    setStatus: (key, text) => {
+      try {
+        lastUi?.setStatus?.(key, text);
+      } catch {}
+    },
+  });
+
+  // Sync the waiting countdown bar from a notify/test CLI response without extra spawns.
+  const syncWaitingFromNotify = (res) => {
+    const qid = res?.reply?.question_id || null;
+    const delivered = Array.isArray(res?.delivered) && res.delivered.length > 0;
+    const reused = !!res?.reply?.reused_existing_question;
+    if (!qid || (!delivered && !reused)) {
+      statusBar.clear();
+      return;
+    }
+    const nowMs = Date.now();
+    const expMs = res.reply.expires ? Date.parse(res.reply.expires) : null;
+    const cur = statusBar.getState();
+    const sameCard = reused && cur.phase === "waiting" && cur.questionId === qid;
+    statusBar.setWaiting({
+      questionId: qid,
+      createdAt: sameCard ? cur.createdAt : nowMs,
+      lastMailAt: sameCard ? cur.lastMailAt : nowMs,
+      expires: Number.isFinite(expMs) ? expMs : sameCard ? cur.expires : null,
+      emailsSent: sameCard ? cur.emailsSent : Number(res.reply.emails_sent || 1),
+      reminder: notifyState?.reminder || null,
+    });
+  };
+
+  // Fire-and-forget heartbeat update: never awaited so hooks and Stop are never blocked.
+  const fireBeat = (args) => {
+    if (!sid) return;
+    void cli(["beat", "--session", sid, "--project", projectId(), ...args], { timeoutMs: 15_000 }).catch(() => {});
+  };
+
+  const formatToolStep = (event) => {
+    const name = String(event?.toolName || "tool").slice(0, 40);
+    const inp = event?.input || event?.args || {};
+    const detail =
+      typeof inp?.command === "string"
+        ? inp.command
+        : typeof inp?.path === "string"
+          ? inp.path
+          : typeof inp?.file_path === "string"
+            ? inp.file_path
+            : typeof inp?.pattern === "string"
+              ? inp.pattern
+              : typeof inp?.task === "string"
+                ? inp.task
+                : typeof inp?.name === "string"
+                  ? inp.name
+                  : "";
+    const clean = String(detail).replace(/\s+/g, " ").trim();
+    return (clean ? `${name}: ${clean}` : name).slice(0, 120);
+  };
 
   const remember = (ctx) => {
     if (!ctx) return;
+    if (ctx.ui) lastUi = ctx.ui;
     if (typeof ctx.cwd === "string" && ctx.cwd) cwd = ctx.cwd;
     try {
       const id = ctx.sessionManager?.getSessionId?.();
@@ -200,6 +266,7 @@ export default function (pi) {
     try {
       const r = await cli(["prefs", "status", "--session", sid, "--project", projectId(), "--cwd", cwd || process.cwd()], { timeoutMs: 60_000 });
       notifyState = r?.status || null;
+      if (notifyState?.reminder) statusBar.syncReminderPolicy(notifyState.reminder);
     } catch (e) {
       dbg(`${tag()} prefs status ECHOUER: ${String(e?.message || e).slice(0, 160)}`);
     }
@@ -214,6 +281,12 @@ export default function (pi) {
   const reminderText = (p) =>
     !p ? "?" : !p.enabled || p.reminders <= 0 ? `off (source ${p.source})` : `${p.reminders} reminder(s) every ${p.intervalMin} min (rule from ${p.source})`;
 
+  // effective status-card switches in one line (receipt / ongoing / interrupted / inline images)
+  const cardPolicyText = (s) => {
+    const f = (p, detail) => (!p ? "?" : p.enabled ? `on${detail ? ` (${detail})` : ""}` : `off (rule ${p.source || "?"})`);
+    return `status cards: receipt ${f(s?.ack, s?.ack?.enabled ? `throttle ${s.ack.throttleSec}s` : "")} · ongoing ${f(s?.progress, s?.progress?.enabled ? `first ${s.progress.firstMin}m, every ${s.progress.everyMin}m, max ${s.progress.maxCards}` : "")} · interrupted ${f(s?.halted, s?.halted?.enabled ? `after ${s.halted.afterMin}m` : "")} · images ${f(s?.images, s?.images?.enabled ? `${s.images.maxImages} max ${s.images.maxMbPerImage}MB (auto ${s.images.autoDetect ? "on" : "off"})` : "")}`;
+  };
+
   const statusText = (s) => {
     if (!s) return "pi-notify-smart: state unavailable";
     const who = s.notify && s.receivers?.length ? s.receivers.join(", ") : "nobody";
@@ -225,6 +298,7 @@ export default function (pi) {
       `levels: ${lv}`,
       `intensity: ${autoText(s?.auto)}`,
       `reminders: ${reminderText(s?.reminder)}`,
+      cardPolicyText(s),
       s.paused ? "⏸ PAUSED: no automatic notification will be sent (/pi-notify-smart resume)" : "",
       s.hint ? `hint: ${s.hint}` : "",
     ]
@@ -249,10 +323,24 @@ export default function (pi) {
     await refreshStatus();
   });
   pi.on("session_before_switch", async (_e, ctx) => remember(ctx));
-  pi.on("session_shutdown", async () => dbg(`${tag()} session_shutdown`));
+  pi.on("session_shutdown", async () => {
+    statusBar.dispose();
+    if (run?.turnId) {
+      fireBeat(["--turn", run.turnId, "--end"]);
+      run = null;
+    }
+    dbg(`${tag()} session_shutdown`);
+  });
   pi.on("agent_start", async (_e, ctx) => {
     remember(ctx);
-    run = { t0: Date.now(), toolCalls: 0, messages: [] };
+    const turnId = `t${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
+    run = { t0: Date.now(), toolCalls: 0, messages: [], turnId, lastBeatAt: 0, lastBeatTool: null };
+    const beatArgs = ["--turn", turnId, "--start"];
+    if (lastInjectedReply) {
+      beatArgs.push("--reply", lastInjectedReply);
+      lastInjectedReply = null;
+    }
+    fireBeat(beatArgs);
   });
   // A direct human reply IN the session makes the pending card(s) stale: close them
   // (they stop blocking notifications AND can no longer be answered by email).
@@ -260,6 +348,7 @@ export default function (pi) {
   pi.on("input", async (event, ctx) => {
     remember(ctx);
     if (!sid || event?.source === "extension") return;
+    if (statusBar.getState().phase === "waiting") statusBar.clear();
     void cli(["close", "--session", sid], { timeoutMs: 30_000 })
       .then((r) => {
         if (r?.closed) dbg(`${tag()} closed ${r.closed} open question(s) (direct human input, source=${event?.source || "?"})`);
@@ -268,9 +357,18 @@ export default function (pi) {
   });
   pi.on("tool_call", async (event, ctx) => {
     remember(ctx);
-    if (run) run.toolCalls++;
-    if (event?.toolName === "subagent" || event?.toolName === "workflow") {
-      if (run) run.delegated = true;
+    if (run) {
+      run.toolCalls++;
+      if (event?.toolName === "subagent" || event?.toolName === "workflow") run.delegated = true;
+      // Throttle heartbeat refreshes to at most once every 5s unless the tool changes,
+      // avoiding subprocess bursts during rapid tool loops.
+      const nowMs = Date.now();
+      const toolName = event?.toolName || null;
+      if (run.turnId && (nowMs - (run.lastBeatAt || 0) >= 5_000 || toolName !== run.lastBeatTool)) {
+        run.lastBeatAt = nowMs;
+        run.lastBeatTool = toolName;
+        fireBeat(["--turn", run.turnId, "--step", formatToolStep(event)]);
+      }
     }
   });
   pi.on("agent_end", async (event, ctx) => {
@@ -306,6 +404,11 @@ export default function (pi) {
           );
         })
         .join("\n\n");
+      lastInjectedReply = list
+        .map((r) => String(r.answer || "").trim())
+        .filter(Boolean)
+        .join("\n")
+        .slice(0, 400) || null;
       try {
         await pi.sendMessage(
           { type: "extension", customType: "pi-notify-smart-reply", content: text, display: true, details: { replies: list.map((r) => r.id) } },
@@ -315,11 +418,13 @@ export default function (pi) {
         try {
           await pi.sendUserMessage(text, { deliverAs: "followUp", triggerTurn: true });
         } catch (e2) {
+          lastInjectedReply = null;
           dbg(`${tag()} injection FAILED (${String(e2?.message || e2).slice(0, 160)}) -> replies NOT claimed`);
           return;
         }
       }
       await cli(["claim", ...list.map((r) => r.id)], { timeoutMs: 30_000 }).catch(() => {});
+      statusBar.setReplied();
       dbg(`${tag()} inject OK: ${list.map((r) => r.id).join(",")}`);
     };
     let tickN = 0;
@@ -329,7 +434,17 @@ export default function (pi) {
       if (++tickN % 6 === 0 && sid && cwd) {
         cli(["remind", "--session", sid], { timeoutMs: 60_000 })
           .then((r) => {
-            if (r?.sent?.length) dbg(`${tag()} reminder -> ${r.sent.map((s) => `#${s.question_id} ${s.reminder}${s.ok ? "ok" : "FAILED: " + s.error}`).join(" ")}`);
+            if (r?.sent?.length) {
+              dbg(`${tag()} reminder -> ${r.sent.map((s) => `#${s.question_id} ${s.reminder}${s.ok ? "ok" : "FAILED: " + s.error}`).join(" ")}`);
+              const okSent = r.sent.find((s) => s.ok);
+              if (okSent) {
+                statusBar.syncReminderSent({
+                  questionId: okSent.question_id,
+                  emailsSent: okSent.reminder,
+                  lastMailAt: Date.now(),
+                });
+              }
+            }
           })
           .catch((e) => dbg(`${tag()} remind ERROR: ${String(e?.message || e).slice(0, 200)}`));
       }
@@ -342,6 +457,11 @@ export default function (pi) {
     remember(ctx);
     const r = run;
     run = null;
+    // Always close the turn heartbeat on normal settlement; report explicit error if present (fire-and-forget)
+    if (r?.turnId) {
+      if (event?.error) fireBeat(["--turn", r.turnId, "--end", "--error", String(event.error).slice(0, 300)]);
+      else fireBeat(["--turn", r.turnId, "--end"]);
+    }
     // intensity resolved per level: light (>=180s) | medium (>=90s AND >=3 tools) | heavy (every turn) | off
     if (!notifyState) await refreshStatus();
     const A = notifyState?.auto || null;
@@ -377,6 +497,7 @@ export default function (pi) {
     }
 
     void (async () => {
+      statusBar.setSending();
       try {
         const res = await cli([
           "notify",
@@ -390,15 +511,17 @@ export default function (pi) {
             notes: `duration=${Math.round(secs)}s tool_calls=${r.toolCalls}${r.delegated ? " with_delegation" : ""}`,
           }),
         ]);
+        syncWaitingFromNotify(res);
         const sent = (res.deliveries || []).filter((x) => x.ok).map((x) => x.channel).join("+") || "no channel";
         dbg(`${tag()} notify -> ${sent}${res.suppressed ? ` (suppressed: ${res.suppressed})` : ""}`);
         ctx.ui.notify(
           res.needs_human
-            ? `pi-notify: decision required -> ${sent}${res.suppressed ? ` (${res.suppressed})` : ""}`
+            ? `pi-notify-smart: decision required -> ${sent}${res.suppressed ? ` (${res.suppressed})` : ""}`
             : `pi-notify-smart: task done -> ${sent}${res.suppressed ? ` (${res.suppressed})` : ""}`,
           res.needs_human ? "warning" : "info",
         );
       } catch (e) {
+        statusBar.clear();
         ctx.ui.notify(`pi-notify-smart failed: ${String(e?.message || e).slice(0, 200)}`, "warning");
       }
     })();
@@ -622,6 +745,7 @@ Next: /pi-notify-smart status · add receivers: /pi-notify-smart add <email> · 
         try {
           const qid = typeof f._ === "object" ? f._[0] : null;
           const r = await cli(["thread", "close", ...(qid ? [qid] : []), "--session", sid || "-", "--project", projectId()]);
+          if (r.closed?.length) statusBar.clear();
           say(`closed ${r.closed?.length || 0} card(s)${r.closed?.length ? `: ${r.closed.join(",")}` : ""} (no more reminder emails)`, "info");
         } catch (e) {
           say(`pi-notify-smart: ${e.message}`, "error");
@@ -686,11 +810,71 @@ light: long turns only | medium: default | heavy: every completed turn | off: ne
           return;
         }
         const P = r.reminder || {};
+        await refreshStatus();
         const how = P.enabled && P.reminders > 0 ? `${P.reminders} reminder(s), every ${P.intervalMin} min` : "no reminder (0 or off)";
         say(
           `reminders [${level}] -> ${how}${P.source ? ` (rule: ${P.source})` : ""}${nums.length || low.length ? "" : "\nset it with: /pi-notify-smart reminder 3   ·   reminder 5 every 20   ·   reminder off   ·   reminder default   ·   reminder global 2"}`,
           "info",
         );
+        return;
+      }
+
+      if (first === "ack" || first === "progress" || first === "halted" || first === "images") {
+        // the three status-card switches + inline images: same one door, same per-level logic
+        const rest = tokens.slice(1);
+        const word = String(rest[0] || "").toLowerCase();
+        let named = null;
+        if (["global", "project", "session"].includes(word)) {
+          named = word;
+          rest.shift();
+        }
+        const level = named || levelFromFlags(f, first);
+        const key = level === "session" ? sid : level === "project" ? (typeof f.project === "string" ? f.project : projectId()) : null;
+        const low = rest.map((x) => String(x).toLowerCase());
+        const numAfter = (w) => {
+          const i = low.indexOf(w);
+          return i >= 0 && /^\d+(\.\d+)?$/.test(rest[i + 1] || "") ? rest[i + 1] : null;
+        };
+        const bare = rest.filter((x) => /^\d+(\.\d+)?$/.test(x)).map(String);
+        const args = ["prefs", first, "--level", level, ...(key ? ["--key", key] : [])];
+        if (low.includes("off") || low.includes("never")) args.push("--off");
+        if (low.includes("on")) args.push("--on");
+        if (low.includes("unset") || low.includes("default")) args.push("--unset");
+        let bi = 0;
+        const take = (flag, word) => {
+          const v = numAfter(word) ?? (bare[bi] !== undefined && low.indexOf(word) < 0 ? bare[bi++] : undefined);
+          if (v !== undefined && v !== null) args.push(flag, String(v));
+        };
+        if (first === "ack") take("--throttle", "throttle");
+        if (first === "progress") {
+          take("--first", "first");
+          take("--every", "every");
+          take("--max", "max");
+        }
+        if (first === "halted") take("--after", "after");
+        if (first === "images") {
+          take("--max", "max");
+          take("--mb", "mb");
+          take("--mbtotal", "mbtotal");
+          if (low.includes("detect")) args.push("--detect", "1");
+          if (low.includes("nodetect")) args.push("--detect", "0");
+        }
+        const r = await cli(args);
+        if (!r.ok) {
+          say(`pi-notify-smart: ${r.error}`, "error");
+          return;
+        }
+        await refreshStatus();
+        const P = r[first] || {};
+        const how =
+          first === "ack"
+            ? `${P.enabled ? `on (receipt quoted, throttle ${P.throttleSec}s)` : "off"}`
+            : first === "progress"
+              ? `${P.enabled ? `on (first ${P.firstMin}m, then every ${P.everyMin}m, max ${P.maxCards} cards/turn)` : "off"}`
+              : first === "halted"
+                ? `${P.enabled ? `on (alert after ${P.afterMin}m without heartbeat)` : "off"}`
+                : `${P.enabled ? `on (max ${P.maxImages} images, ${P.maxMbPerImage}MB each / ${P.maxTotalMb}MB total, auto-detect ${P.autoDetect ? "on" : "off"})` : "off"}`;
+        say(`${first} [${level}] -> ${how} (rule: ${P.source})`, "info");
         return;
       }
 
@@ -719,6 +903,7 @@ light: long turns only | medium: default | heavy: every completed turn | off: ne
           }
           let r = null;
           let terr = null;
+          statusBar.setSending();
           try {
             r = await cli(["prefs", "test", "--project", projectId(), ...(sid ? ["--session", sid] : []), ...(f.msg ? ["--msg", String(f.msg)] : [])], { timeoutMs: 90_000 });
           } catch (e) {
@@ -728,12 +913,14 @@ light: long turns only | medium: default | heavy: every completed turn | off: ne
               : m.slice(0, 140);
           }
           if (!r) {
+            statusBar.clear();
             say(`pi-notify-smart test: the send did not finish — ${terr}.
 Check the rights with /pi-notify-smart status, the mailbox rights with /pi-notify-smart accounts.`, "error");
             return;
           }
-          say(`pi-notify-smart test: ${r.delivered?.length ? `delivered via ${r.delivered.join("+")}` : `nothing (${r.suppressed || r.deliveries?.map((d) => d.skipped || d.error).join(",")})`} [${r.route?.scope} -> ${(r.route?.to || []).join(",")}]`, r.delivered?.length ? "info" : "warning");
           await refreshStatus();
+          syncWaitingFromNotify(r);
+          say(`pi-notify-smart test: ${r.delivered?.length ? `delivered via ${r.delivered.join("+")}` : `nothing (${r.suppressed || r.deliveries?.map((d) => d.skipped || d.error).join(",")})`} [${r.route?.scope} -> ${(r.route?.to || []).join(",")}]`, r.delivered?.length ? "info" : "warning");
         } catch (e) {
           say(`pi-notify-smart: ${e.message}`, "error");
         }

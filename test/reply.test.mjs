@@ -4,9 +4,14 @@ import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
 const SB = fs.mkdtempSync(path.join(os.tmpdir(), "pn-reply-"));
+process.env.PI_NOTIFY_NO_STORE_POINTER = "1";
+process.env.PI_NOTIFY_CONFIG = path.join(SB, "config.json");
 process.env.PI_NOTIFY_INBOX = path.join(SB, "inbox.json");
 process.env.PI_NOTIFY_STATE = path.join(SB, "state.json");
+process.env.PI_NOTIFY_PAUSE = path.join(SB, "paused");
 process.env.PI_NOTIFY_RUN_ROOT = SB;
+// never inherit a production CARDS_DIR from the developer shell (this machine exports it!)
+process.env.PI_NOTIFY_CARDS_DIR = path.join(SB, "cards");
 const { replyAcceptance } = await import("../lib/imap.mjs");
 const cfg = { email: { projects: { p1: { to: ["bob@x.com"] } }, global: { enabled: true, to: ["carol@x.com"] } } };
 const BOX = "imap.gmail.com:993:me@example.com:INBOX";
@@ -31,7 +36,10 @@ const legacy = { id: "c", project: "p1", sessionId: null, mailMsgId: "<m3>" }; /
 t(replyAcceptance(cfg, legacy, { ...base, from: "bob@x.com", inReplyTo: "<m3>", subject: "Re: z #pn:c", allowedFrom: ["bob@x.com"] }).accept, "legacy question: falls back to the project + mailbox");
 
 // FROZEN: a question's routing must never be replaced by the current routing
-const { newQuestion, updateQuestion, getQuestion } = await import("../lib/inbox.mjs");
+const { newQuestion, updateQuestion, getQuestion, recordReply, PAUSE_PATH } = await import("../lib/inbox.mjs");
+const { loadConfig } = await import("../lib/config.mjs");
+const { resolveAck } = await import("../lib/routes.mjs");
+const { sendReplyAck } = await import("../lib/notify.mjs");
 const q0 = newQuestion({
   project: "demo",
   question: "t",
@@ -44,6 +52,91 @@ updateQuestion(q0.id, {
 const frozen = getQuestion(q0.id);
 t(frozen.route.scope === "session" && frozen.route.to[0] === "alice@x.com" && frozen.note === "refreshed", "the question route stays FROZEN (its text does get refreshed)", JSON.stringify(frozen.route));
 t(!replyAcceptance(cfg, frozen, { from: "carol@x.com", boxKey: BOX, subject: `Re: t #pn:${q0.id}`, inReplyTo: frozen.mailMsgId || "<m>", references: [], messageId: "<r>" }).accept, "the address of a level broadened later stays refused");
+
+// --- Stage B: config defaults + per-level ack policy + ack receipt card ---
+const defCfg = loadConfig();
+t(
+  defCfg.notify?.ack?.enabled === true &&
+    defCfg.notify?.ack?.throttleSec === 45 &&
+    defCfg.notify?.progress?.enabled === true &&
+    defCfg.notify?.progress?.firstMin === 8 &&
+    defCfg.notify?.progress?.everyMin === 20 &&
+    defCfg.notify?.progress?.maxCards === 4 &&
+    defCfg.notify?.halted?.enabled === true &&
+    defCfg.notify?.halted?.afterMin === 4,
+  "config defaults include notify.ack, notify.progress, and notify.halted",
+  JSON.stringify(defCfg.notify),
+);
+
+const ackLevelCfg = {
+  ...defCfg,
+  email: {
+    ...defCfg.email,
+    enabled: true,
+    from: "Pi <me@example.com>",
+    host: "smtp.example.com",
+    projects: { demo: { to: ["bob@x.com"] } },
+    sessions: { "sid-mute": { ack: { enabled: false } } },
+    global: { enabled: true, to: ["carol@x.com"] },
+  },
+};
+t(resolveAck(ackLevelCfg, "demo", "sid-mute").enabled === false && resolveAck(ackLevelCfg, "demo", "sid-mute").source === "session", "session level can mute ack without touching global");
+t(resolveAck(ackLevelCfg, "demo", "sid-other").enabled === true && resolveAck(ackLevelCfg, "demo", "sid-other").throttleSec === 45, "other sessions keep global/default ack policy");
+
+// 1) One receipt for a recorded reply, sent to the original card's frozen route & receivers
+const sentAcks = [];
+const mockSend = async (msg, _c, route) => {
+  sentAcks.push({ msg, route });
+  return { channel: "email", ok: true, messageId: `<ack-${sentAcks.length}@local>` };
+};
+const t0 = 1_750_000_000_000;
+const r1 = recordReply(q0.id, q0.token, "Ship plan B and keep rollback", "email");
+const ack1 = await sendReplyAck(q0.id, r1.reply, { cfg: ackLevelCfg, send: mockSend, now: () => t0 });
+t(ack1.ok === true && sentAcks.length === 1, "one ack receipt is sent for a recorded reply", JSON.stringify(ack1));
+t(
+  sentAcks[0]?.route?.scope === "session" &&
+    sentAcks[0]?.route?.to?.length === 1 &&
+    sentAcks[0]?.route?.to[0] === "alice@x.com",
+  "ack receipt goes to the same route and receivers as the original card",
+  JSON.stringify(sentAcks[0]?.route),
+);
+t(
+  sentAcks[0]?.msg?.html.includes('data-card="pi-notify-smart"') &&
+    sentAcks[0]?.msg?.html.includes('data-kind="ack"') &&
+    sentAcks[0]?.msg?.html.includes("Got it") &&
+    sentAcks[0]?.msg?.html.includes("Ship plan B and keep rollback") &&
+    sentAcks[0]?.msg?.html.includes(`#pn:${q0.id}`) &&
+    sentAcks[0]?.msg?.html.includes("demo") &&
+    /No reply needed/i.test(sentAcks[0]?.msg?.html),
+  "ack receipt uses card template, quotes reply verbatim, shows card id/project/time and says no reply is needed",
+);
+
+// 2) None for a duplicate reply (even well outside the throttle window)
+const rDup = recordReply(q0.id, q0.token, "  ship PLAN b and keep rollback  ", "email");
+t(rDup.ok && rDup.reply.duplicate === true, "repeat reply is marked duplicate");
+const ackDup = await sendReplyAck(q0.id, rDup.reply, { cfg: ackLevelCfg, send: mockSend, now: () => t0 + 120_000 });
+t(ackDup.ok === false && ackDup.skipped === "duplicate reply" && sentAcks.length === 1, "duplicate reply produces no ack receipt", JSON.stringify(ackDup));
+
+// 3) Throttle suppresses a second receipt inside notify.ack.throttleSec, then allows after window
+const r2 = recordReply(q0.id, q0.token, "Also add smoke test", "email");
+const ackThrottled = await sendReplyAck(q0.id, r2.reply, { cfg: ackLevelCfg, send: mockSend, now: () => t0 + 10_000 });
+t(ackThrottled.ok === false && ackThrottled.skipped === "throttled" && sentAcks.length === 1, "throttle suppresses a second receipt inside the window", JSON.stringify(ackThrottled));
+
+const ackAfter = await sendReplyAck(q0.id, r2.reply, { cfg: ackLevelCfg, send: mockSend, now: () => t0 + 50_000 });
+t(ackAfter.ok === true && sentAcks.length === 2 && sentAcks[1].msg.html.includes("Also add smoke test"), "receipt is sent again once outside throttleSec", JSON.stringify(ackAfter));
+
+// 4) Skipped while the store is paused
+fs.writeFileSync(PAUSE_PATH, "paused");
+const rPaused = recordReply(q0.id, q0.token, "Reply while paused", "email");
+const ackPaused = await sendReplyAck(q0.id, rPaused.reply, { cfg: ackLevelCfg, send: mockSend, now: () => t0 + 200_000 });
+fs.rmSync(PAUSE_PATH, { force: true });
+t(ackPaused.ok === false && ackPaused.skipped === "pause active" && sentAcks.length === 2, "ack receipt is skipped while the store is paused", JSON.stringify(ackPaused));
+
+// 5) Long reply is truncated around 400 chars
+const longText = "A".repeat(520);
+const rLong = recordReply(q0.id, q0.token, longText, "web");
+const ackLong = await sendReplyAck(q0.id, rLong.reply, { cfg: ackLevelCfg, send: mockSend, now: () => t0 + 300_000 });
+t(ackLong.ok === true && ackLong.card.quote.length <= 400 && ackLong.card.quote.endsWith("…"), "long human reply is truncated around 400 chars in the ack card", `len=${ackLong.card?.quote?.length}`);
 
 fs.rmSync(SB, { recursive: true, force: true });
 console.log(`\n== ${ok} ok / ${fail} FAIL ==`);

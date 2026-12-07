@@ -22,6 +22,10 @@ process.env.PI_BIN = path.join(SB, "no-pi");
 process.env.PI_NOTIFY_INBOX = INBOX;
 process.env.PI_NOTIFY_STATE = path.join(SB, "state.json");
 process.env.PI_NOTIFY_RUN_ROOT = SB;
+// never inherit a production CARDS_DIR from the developer shell (this machine exports it!)
+process.env.PI_NOTIFY_CARDS_DIR = path.join(SB, "cards");
+delete process.env.PI_NOTIFY_STORE_POINTER;
+delete process.env.PI_NOTIFY_PAUSE;
 
 const SID = "sid-cards-1";
 const CFG_PATH = path.join(SB, "config.json");
@@ -128,6 +132,149 @@ const bad = setReminder(CFG_PATH, "global", null, { reminders: 999 });
 t(!bad.ok && /0..50/.test(bad.error || ""), "R2: an absurd reminder count is refused", JSON.stringify(bad));
 const bad2 = setReminder(CFG_PATH, "global", null, { intervalMin: 0 });
 t(!bad2.ok && /minutes/.test(bad2.error || ""), "R2: an interval below 1 minute is refused", JSON.stringify(bad2));
+
+// R3: reminder resends render through the card template with a reminder band (n/maxTotal)
+const { htmlCard, normalize } = await import("../lib/card.mjs");
+const { loadConfig } = await import("../lib/config.mjs");
+const cfgNow = loadConfig();
+const plainHtml = htmlCard(normalize({ needs_human: true, project: "demo", result: "r" }, { project: "demo", status: "needs_decision", question: "q?", output: "o" }), cfgNow);
+t(plainHtml.includes('data-card="pi-notify-smart"') && !plainHtml.includes('data-band="reminder"'), "R3: non-reminder card carries card wrapper without reminder band");
+
+setReminder(CFG_PATH, "project", "demo", { reminders: 4, intervalMin: 10 }); // maxTotal = 5
+updateQuestion(qR, { emailsSent: 1, lastMailAt: Date.now() - 20 * 60_000 });
+const captured = [];
+const remCard = await runReminders({
+  sessionId: SID,
+  send: async (msg) => {
+    captured.push(msg);
+    return { channel: "email", ok: true, messageId: "<fake-rem-card@local>" };
+  },
+});
+const sentRec = remCard.sent.find((s) => s.question_id === qR);
+const remMsg = captured[0];
+t(sentRec && sentRec.ok === true && sentRec.reminder === 2 && captured.length === 1, "R3: runReminders dispatches reminder 2/5 through send hook", JSON.stringify({ sentRec, n: captured.length }));
+t(
+  remMsg &&
+    /^<!doctype html>/i.test(remMsg.html) &&
+    remMsg.html.includes('data-card="pi-notify-smart"') &&
+    remMsg.html.includes("border-radius:16px") &&
+    remMsg.html.includes("pi-notify-smart ·"),
+  "R3: reminder HTML carries the full card wrapper",
+  remMsg?.html?.slice(0, 220),
+);
+t(
+  remMsg &&
+    remMsg.html.includes('data-band="reminder"') &&
+    /REMINDER\s+2\/5/i.test(remMsg.html),
+  "R3: reminder HTML carries the reminder band showing 2/5",
+  remMsg?.html?.slice(0, 420),
+);
+t(
+  remMsg && remMsg.html.includes('data-kind="reminder"') && remMsg.html.includes('data-tone="reminder"') && remMsg.html.includes("#3F5C8C"),
+  "R3: a reminder resend is its OWN family (slate-blue reminder tone), not a re-dyed decision card",
+  remMsg?.html?.slice(0, 420),
+);
+t(
+  remMsg &&
+    remMsg.html.includes(`#pn:${qR}`) &&
+    remMsg.html.includes("fresh?") &&
+    remMsg.html.includes("Close this card"),
+  "R3: reminder card preserves reply tag, question, and close link",
+);
+
+// T: THREE card families - the TONE (not the kind) drives colour, icon and subject
+{
+  const { toneOf, subjectTitle, buildReminderCard } = await import("../lib/card.mjs");
+  const Le = (await import("../lib/card.mjs")).LABELS.en;
+  t(
+    toneOf("decision") === "action" && toneOf("failure") === "action" && toneOf("halted") === "action" &&
+      toneOf("ack") === "reminder" && toneOf("progress") === "reminder" && toneOf("reminder") === "reminder" &&
+      toneOf("done") === "done",
+    "T: every kind maps to exactly one tone (action / reminder / done)",
+  );
+  const mk = (kind, over = {}) => htmlCard({ kind, project: "demo", needs_human: kind === "decision", urgency: "normal", time: "now", result: "r", output: "o", ...over }, cfgNow);
+  const hAct = mk("decision");
+  const hFail = mk("failure");
+  const hHalt = mk("halted", { step: "x", elapsed: "1m", baseUrl: "http://x" });
+  const hAck = mk("ack", { quote: "q" });
+  const hProg = mk("progress", { step: "s", elapsed: "8m" });
+  const hRem = buildReminderCard({ id: "q1", kind: "decision", question: "fresh?", project: "demo" }, { n: 2, maxTotal: 5 });
+  const hRemHtml = htmlCard(hRem, cfgNow);
+  const hDone = mk("done");
+  t(
+    hAct.includes('data-tone="action"') && hAct.includes("background:#B4232A") &&
+      hFail.includes('data-tone="action"') && hFail.includes("background:#B4232A") &&
+      hHalt.includes('data-tone="action"') && hHalt.includes("background:#B4232A"),
+    "T: decision, failure and halted all render the ACTION family (crimson band)",
+  );
+  t(
+    hAck.includes('data-tone="reminder"') && hAck.includes("background:#3F5C8C") &&
+      hProg.includes('data-tone="reminder"') && hProg.includes("background:#3F5C8C") &&
+      hRemHtml.includes("background:#3F5C8C"),
+    "T: ack, progress and reminder resends all render the REMINDER family (slate-blue band)",
+  );
+  t(hDone.includes('data-tone="done"') && hDone.includes("background:#2E7D52"), "T: done renders the DONE family (green band)");
+  t(
+    subjectTitle("decision", Le).startsWith("⚠️ ACTION NEEDED") &&
+      subjectTitle("failure", Le).startsWith("⚠️ ACTION NEEDED") &&
+      subjectTitle("halted", Le).startsWith("⚠️ ACTION NEEDED"),
+    "T: action subjects carry the ACTION NEEDED prefix",
+  );
+  t(
+    subjectTitle("reminder", Le) === "🔔 REMINDER" &&
+      subjectTitle("ack", Le).includes("✓") &&
+      subjectTitle("progress", Le).includes("⏳"),
+    "T: reminder subjects read REMINDER / Got it / STILL WORKING with their icons",
+  );
+  t(subjectTitle("done", Le) === "✅ Task done", "T: done subject is ✅ Task done");
+}
+
+// I: inline verification images - staging caps, dropped reporting, CID rendering
+{
+  const { stageImages } = await import("../lib/card.mjs");
+  const IMGDIR = path.join(SB, "src-images");
+  fs.mkdirSync(IMGDIR, { recursive: true });
+  const png = Buffer.from("89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000a49444154789c6300010000050001" + "0d0a2db40000000049454e44ae426082", "hex"); // 1x1 png
+  for (const n of ["shot-1.png", "plot.PNG", "pic.jpg", "web.webp"]) fs.writeFileSync(path.join(IMGDIR, n), png);
+  fs.writeFileSync(path.join(IMGDIR, "notes.txt"), "not an image");
+  fs.writeFileSync(path.join(IMGDIR, "huge.png"), Buffer.alloc(2 * 1024 * 1024, 7));
+  const cfgImg = { notify: { images: { enabled: true, maxImages: 2, maxMbPerImage: 1.5, maxTotalMb: 3 } } };
+  const r1 = stageImages([path.join(IMGDIR, "shot-1.png"), path.join(IMGDIR, "notes.txt"), path.join(IMGDIR, "plot.PNG"), path.join(IMGDIR, "pic.jpg"), path.join(IMGDIR, "huge.png"), path.join(IMGDIR, "missing.png")], { qid: "qIMGTEST", cfg: cfgImg });
+  t(
+    r1.staged.length === 2 && r1.staged[0].name === "img-1.png" && r1.staged[1].name === "img-2.png" && /plot\.PNG/.test(r1.staged[1].orig),
+    "I: images staged with generated names (img-N.ext), originals kept for the caption",
+    JSON.stringify(r1.staged),
+  );
+  t(
+    r1.dropped.length === 4 &&
+      r1.dropped.some((d) => /limit/.test(d.reason)) &&
+      r1.dropped.some((d) => /not an image/.test(d.reason)),
+    "I: over-limit and wrong-type drops are reported with their exact reason",
+    JSON.stringify(r1.dropped),
+  );
+  const rHuge = stageImages([path.join(IMGDIR, "huge.png"), path.join(IMGDIR, "missing.png")], { qid: "qIMG2", cfg: cfgImg });
+  t(
+    rHuge.staged.length === 0 && rHuge.dropped.some((d) => /too large/.test(d.reason)) && rHuge.dropped.some((d) => /not readable/.test(d.reason)),
+    "I: oversized and unreadable files are dropped with their exact reason",
+    JSON.stringify(rHuge.dropped),
+  );
+  fs.writeFileSync(path.join(IMGDIR, "big-1.png"), Buffer.alloc(1_400_000, 1));
+  fs.writeFileSync(path.join(IMGDIR, "big-2.png"), Buffer.alloc(1_400_000, 2));
+  fs.writeFileSync(path.join(IMGDIR, "big-3.png"), Buffer.alloc(1_400_000, 3));
+  const rTotal = stageImages(["big-1.png", "big-2.png", "big-3.png"].map((n) => path.join(IMGDIR, n)), { qid: "qIMG3", cfg: { notify: { images: { enabled: true, maxImages: 9, maxMbPerImage: 1.5, maxTotalMb: 3 } } } });
+  t(rTotal.staged.length === 2 && rTotal.dropped.some((d) => /total size cap/.test(d.reason)), "I: the total size cap drops the 3rd file and says so", JSON.stringify(rTotal.dropped));
+  t(fs.existsSync(path.join(SB, "cards", "qIMGTEST", "img-1.png")), "I: staged copies live under the store cards dir /<qid>/");
+  const r2 = stageImages([path.join(IMGDIR, "web.webp")], { qid: null, cfg: { notify: { images: { enabled: true } } } });
+  t(r2.staged.length === 1 && r2.staged[0].file.includes(path.join(SB, "cards", "tmp-")), "I: image-only cards (no question) copy into a tmp bucket inside the store");
+  const r3 = stageImages([path.join(IMGDIR, "shot-1.png")], { qid: "x", cfg: { notify: { images: { enabled: false } } } });
+  t(r3.staged.length === 0 && /disabled/.test(r3.dropped[0].reason), "I: notify.images.enabled=false drops everything, explicitly");
+  const imgHtml = htmlCard({ kind: "decision", project: "demo", needs_human: true, urgency: "high", time: "now", result: "r", output: "o", question: "q?", images: r1.staged, imagesDropped: rHuge.dropped.concat(rTotal.dropped), }, cfgNow);
+  t(
+    imgHtml.includes('<img src="cid:pnimg1"') && imgHtml.includes('<img src="cid:pnimg2"') && imgHtml.includes("shot-1.png") && imgHtml.includes("too large") && imgHtml.includes("Images you need to check"),
+    "I: card embeds CID images with captions AND states what was dropped and why",
+  );
+  t(!htmlCard({ kind: "done", project: "demo", needs_human: false, urgency: "low", time: "now", result: "r", output: "o" }, cfgNow).includes("cid:pnimg"), "I: a card without images is unchanged (no image block)");
+}
 
 fs.rmSync(SB, { recursive: true, force: true });
 console.log(`\n== ${ok} ok / ${fail} FAIL ==`);

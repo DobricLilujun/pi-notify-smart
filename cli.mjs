@@ -8,19 +8,20 @@
 //   node cli.mjs pending                pending questions + unread replies
 //   node cli.mjs close <qid>|--session --project [--reason]   close card(s) without recording a reply
 //   node cli.mjs remind [--session SID] [--project P]         send due reminder emails (notify.reminder)
+//   node cli.mjs beat --session SID [--project P] [--turn ID] [--step TXT] [--start|--end] [--reply TXT] [--error MSG]
 //   node cli.mjs prefs reminder [--max N] [--every M] [--on|--off|--unset] [--level …]   reminders per level
 //   node cli.mjs thread list|show <qid>|close [--session SID] [--project P]   cards are threads: reply #2+ = append
 //   node cli.mjs timeline status|index [--summarize] [--limit N]|show <sessionId>|turn <json>   session timeline
 //   node cli.mjs reply <qid> <text>     answer from the machine (same as the button)
 //   node cli.mjs answers                replies received
 //   node cli.mjs tunnel                 cloudflared tunnel (public URL for the reply link)
-import { runNotify, askHuman, ensureServer, pendingQuestions, unreplied, claimReplies, runReminders } from "./lib/core.mjs";
+import { runNotify, askHuman, ensureServer, pendingQuestions, unreplied, claimReplies, runReminders, updateBeat, runProgressScan, runHaltedScan } from "./lib/core.mjs";
 import { unrepliedFor, unrepliedUnowned } from "./lib/inbox.mjs";
-import { sendSms, sendEmail } from "./lib/notify.mjs";
+import { sendSms, sendEmail, sendReplyAck } from "./lib/notify.mjs";
 import { loadConfig } from "./lib/config.mjs";
 import { getQuestion, recordReply, questionLink, baseUrl, TUNNEL_PATH, PAUSE_PATH, isPaused, closeQuestion, closeOpenQuestions, openThreads, repliesFor, threadOpen, pendingQuestions as inboxPending, dedupeReplies as inboxDedupe } from "./lib/inbox.mjs";
 import { pollEmailReplies } from "./lib/imap.mjs";
-import { resolveRoute, routeSummary, setProjectRoute, detectProjects, statusFor, setReceivers, muteLevel, removeReceiver, setSender, ensureAccount, listAccounts, parseFlags, ensureLevelsShape, describeSecret, setAuto, resolveAuto, autoTable, AUTO_MODE_NAMES, watchedMailboxes, setReminder, resolveReminder, REMINDER_LIMITS, setTtl, forgetAccount } from "./lib/routes.mjs";
+import { resolveRoute, routeSummary, setProjectRoute, detectProjects, statusFor, setReceivers, muteLevel, removeReceiver, setSender, ensureAccount, listAccounts, parseFlags, ensureLevelsShape, describeSecret, setAuto, resolveAuto, autoTable, AUTO_MODE_NAMES, watchedMailboxes, setReminder, resolveReminder, REMINDER_LIMITS, setNotifyPref, resolveAck, resolveProgress, resolveHalted, resolveImages, NOTIFY_PREF_LIMITS, setTtl, forgetAccount } from "./lib/routes.mjs";
 import { CONFIG_PATH, loadState, saveState } from "./lib/config.mjs";
 import { describeStore, writeStorePointer, PACKAGE_ROOT, POINTER_PATH, STORE_SOURCE, RUN_ROOT, SECRETS_DIR } from "./lib/store.mjs";
 import fs from "node:fs";
@@ -195,6 +196,38 @@ switch (mode) {
       setInterval(scan, 300_000);
       console.log(`reminder scan every 5min (default every ${REM.intervalMin ?? 30}min, ${Math.max(0, (REM.maxTotal ?? 5) - 1)} reminders/card; per level: prefs reminder --level … --max N)`);
     }
+    // heartbeat scan every 60s for running turns (Ongoing progress cards + Interrupted alerts)
+    const PROG = cfg.notify?.progress || {};
+    const HALT = cfg.notify?.halted || {};
+    const beatScan = async () => {
+      try {
+        const r = await runProgressScan({});
+        if (r.sent?.length) {
+          console.log(
+            `[progress] ${r.sent.length} card(s):`,
+            r.sent.map((s) => `${s.project}/${s.sessionId} #${s.progress}${s.ok ? "" : " FAILED: " + s.error}`).join(" | "),
+          );
+        }
+      } catch (e) {
+        console.log("[progress] error:", e.message);
+      }
+      try {
+        const h = await runHaltedScan({});
+        if (h.sent?.length) {
+          console.log(
+            `[halted] ${h.sent.length} alert(s):`,
+            h.sent.map((s) => `${s.project}/${s.sessionId} (${s.reason})${s.ok ? "" : " FAILED: " + s.error}`).join(" | "),
+          );
+        }
+      } catch (e) {
+        console.log("[halted] error:", e.message);
+      }
+    };
+    void beatScan();
+    setInterval(beatScan, 60_000);
+    console.log(
+      `heartbeat scan every 60s (progress: first ${PROG.firstMin ?? 8}m, every ${PROG.everyMin ?? 20}m, max ${PROG.maxCards ?? 4}; halted: after ${HALT.afterMin ?? 4}m)`,
+    );
     // Remember where this store lives: a terminal that forgot PI_NOTIFY_* then still finds the
     // same data instead of quietly creating a second store inside the npm package folder.
     const ptr = writeStorePointer();
@@ -369,6 +402,46 @@ switch (mode) {
       if (maxRaw !== undefined) patch.reminders = Number(maxRaw);
       if (everyRaw !== undefined) patch.intervalMin = Number(everyRaw);
       show(setReminder(CONFIG_PATH, level, key, patch));
+      break;
+    }
+    if (["ack", "progress", "halted", "images"].includes(sub)) {
+      // status-card switches, reachable ONLY through this door (slash -> cli): one door, per level
+      const cfgP = loadConfig();
+      const posP = (f._ || []).map((x) => String(x).toLowerCase());
+      const numsP = (f._ || []).filter((x) => /^\d+(\.\d+)?$/.test(x)).map(Number);
+      const wantsGetP = !posP.length && ![f.on, f.off, f.unset, f.throttle, f.first, f.every, f.max, f.after, f.mb, f.mbtotal, f.detect].some((v) => v !== undefined);
+      if (wantsGetP || posP[0] === "get" || posP[0] === "status") {
+        const ctxProject = level === "project" ? key : f.project || null;
+        const ctxSession = level === "session" ? key : f.session || null;
+        const eff =
+          sub === "ack" ? resolveAck(cfgP, ctxProject, ctxSession)
+            : sub === "progress" ? resolveProgress(cfgP, ctxProject, ctxSession)
+              : sub === "halted" ? resolveHalted(cfgP, ctxProject, ctxSession)
+                : resolveImages(cfgP, ctxProject, ctxSession);
+        show({ ok: true, [sub]: eff, limits: NOTIFY_PREF_LIMITS[sub], note: "prefs <policy> [--level session|project|global] [--key K] [--on|--off|--unset] + numbers" });
+        break;
+      }
+      if (f.unset || posP.includes("unset") || posP.includes("default")) {
+        show(setNotifyPref(CONFIG_PATH, level, key, sub, null));
+        break;
+      }
+      const patchP = {};
+      if (f.off || posP.includes("off") || posP.includes("never")) patchP.enabled = false;
+      if (f.on || posP.includes("on")) patchP.enabled = true;
+      if (sub === "ack") patchP.throttleSec = f.throttle ?? (numsP.length ? numsP[0] : undefined);
+      if (sub === "progress") {
+        patchP.firstMin = f.first ?? (numsP.length ? numsP[0] : undefined);
+        patchP.everyMin = f.every ?? (numsP.length > 1 ? numsP[1] : undefined);
+        patchP.maxCards = f.max ?? (numsP.length > 2 ? numsP[2] : undefined);
+      }
+      if (sub === "halted") patchP.afterMin = f.after ?? (numsP.length ? numsP[0] : undefined);
+      if (sub === "images") {
+        patchP.maxImages = f.max ?? (numsP.length ? numsP[0] : undefined);
+        patchP.maxMbPerImage = f.mb ?? (numsP.length > 1 ? numsP[1] : undefined);
+        patchP.maxTotalMb = f.mbtotal ?? (numsP.length > 2 ? numsP[2] : undefined);
+        if (f.detect !== undefined) patchP.autoDetect = !!f.detect;
+      }
+      show(setNotifyPref(CONFIG_PATH, level, key, sub, patchP));
       break;
     }
     if (sub === "ttl") {
@@ -675,13 +748,42 @@ switch (mode) {
     show({ claimed: claimReplies(ids) });
     break;
   }
+  case "beat": {
+    const flags = { start: false, end: false };
+    for (let i = 0; i < rest.length; i++) {
+      const a = rest[i];
+      if (a === "--session") flags.session = rest[++i];
+      else if (a === "--project") flags.project = rest[++i];
+      else if (a === "--turn") flags.turn = rest[++i];
+      else if (a === "--step") flags.step = rest[++i];
+      else if (a === "--reply") flags.reply = rest[++i];
+      else if (a === "--error") flags.error = rest[++i];
+      else if (a === "--start") flags.start = true;
+      else if (a === "--end") flags.end = true;
+    }
+    const r = updateBeat({
+      sessionId: flags.session,
+      project: flags.project || null,
+      turnId: flags.turn || null,
+      step: flags.step ?? null,
+      start: flags.start,
+      end: flags.end,
+      reply: flags.reply ?? null,
+      error: flags.error ?? null,
+    });
+    if (!r.ok) process.exitCode = 1;
+    show(r);
+    break;
+  }
   case "reply": {
     const q = getQuestion(rest[0]);
     if (!q) {
       console.error("unknown question:", rest[0]);
       process.exit(1);
     }
-    show(recordReply(q.id, q.token, rest.slice(1).join(" ") || "?", "cli"));
+    const r = recordReply(q.id, q.token, rest.slice(1).join(" ") || "?", "cli");
+    if (r.ok) await sendReplyAck(q.id, r.reply).catch(() => {});
+    show(r);
     break;
   }
   case "tunnel": {

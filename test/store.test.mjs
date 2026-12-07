@@ -25,6 +25,10 @@ const env = (over = {}) => ({
   PATH: process.env.PATH,
   HOME: process.env.HOME,
   XDG_CONFIG_HOME: path.join(SB, "xdg-should-not-be-used"),
+  // the judge reads ~/.pi/agent/{settings,models}.json; if the real Pi model is configured but
+  // unreachable, its resolve+fallback can burn 35s and the bounded-mail assertions (20s) fail.
+  // A sandbox PI_CONFIG_DIR makes the judge fail fast, exactly as on a machine without Pi.
+  PI_CONFIG_DIR: path.join(SB, "pi-empty"),
   ...over,
 });
 

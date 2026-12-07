@@ -1,0 +1,699 @@
+// Heartbeat (state.json beats[sessionId]), cli.mjs beat mode, and Ongoing progress card scan
+// SANDBOX FIRST: set PI_NOTIFY_* env BEFORE importing any project module
+import os from "node:os";
+import fs from "node:fs";
+import path from "node:path";
+import { execFileSync } from "node:child_process";
+
+const SB = fs.mkdtempSync(path.join(os.tmpdir(), "pn-status-"));
+process.env.PI_NOTIFY_NO_STORE_POINTER = "1";
+process.env.PI_NOTIFY_CONFIG = path.join(SB, "config.json");
+process.env.PI_NOTIFY_INBOX = path.join(SB, "inbox.json");
+process.env.PI_NOTIFY_STATE = path.join(SB, "state.json");
+process.env.PI_NOTIFY_PAUSE = path.join(SB, "paused");
+process.env.PI_NOTIFY_RUN_ROOT = SB;
+
+const { loadConfig, loadState, saveState } = await import("../lib/config.mjs");
+const { resolveProgress, resolveHalted } = await import("../lib/routes.mjs");
+const { updateBeat, runProgressScan, runHaltedScan, reportHalted } = await import("../lib/core.mjs");
+const { PAUSE_PATH } = await import("../lib/inbox.mjs");
+const {
+  STATUS_KEY,
+  STATUS_ICON,
+  BAR_WIDTH,
+  REPLY_FLASH_MS,
+  STATUS_REFRESH_MS,
+  renderProgressBar,
+  formatStatusBar,
+  createStatusBarController,
+} = await import("../lib/statusbar.mjs");
+
+let ok = 0;
+let fail = 0;
+const t = (cond, label, extra = "") =>
+  cond ? (ok++, console.log("  ok   " + label)) : (fail++, console.log(`  FAIL ${label} ${extra}`));
+
+const MIN = 60_000;
+const CLI = path.resolve(path.dirname(new URL(import.meta.url).pathname), "../cli.mjs");
+
+function runCliBeat(args) {
+  const out = execFileSync(process.execPath, [CLI, "beat", ...args], {
+    env: { ...process.env },
+    encoding: "utf8",
+    timeout: 15_000,
+  });
+  return JSON.parse(out);
+}
+
+// 1) Config defaults & per-level resolution (session > project > global > default)
+const defCfg = loadConfig();
+t(
+  defCfg.notify?.progress?.enabled === true &&
+    defCfg.notify?.progress?.firstMin === 8 &&
+    defCfg.notify?.progress?.everyMin === 20 &&
+    defCfg.notify?.progress?.maxCards === 4,
+  "config defaults include notify.progress { enabled: true, firstMin: 8, everyMin: 20, maxCards: 4 }",
+  JSON.stringify(defCfg.notify?.progress),
+);
+
+const testCfg = {
+  ...defCfg,
+  email: {
+    ...defCfg.email,
+    enabled: true,
+    from: "Pi <pi@example.com>",
+    host: "smtp.example.com",
+    projects: {
+      demo: { to: ["dev@example.com"] },
+      custom: { to: ["dev@example.com"], progress: { firstMin: 5, everyMin: 10, maxCards: 2 } },
+    },
+    sessions: {
+      "sid-muted": { progress: { enabled: false } },
+    },
+    global: { enabled: true, to: ["global@example.com"] },
+  },
+};
+
+const pDef = resolveProgress(testCfg, "demo", "sid-1");
+t(
+  pDef.enabled === true && pDef.firstMin === 8 && pDef.everyMin === 20 && pDef.maxCards === 4 && pDef.source === "default",
+  "resolveProgress falls back to defaults when unset",
+  JSON.stringify(pDef),
+);
+const pProj = resolveProgress(testCfg, "custom", "sid-1");
+t(
+  pProj.enabled === true && pProj.firstMin === 5 && pProj.everyMin === 10 && pProj.maxCards === 2 && pProj.source === "project",
+  "resolveProgress picks up project-level overrides",
+  JSON.stringify(pProj),
+);
+const pSess = resolveProgress(testCfg, "custom", "sid-muted");
+t(
+  pSess.enabled === false && pSess.source === "session",
+  "session level can mute progress without touching project/global",
+  JSON.stringify(pSess),
+);
+
+// 2) cli.mjs beat mode writes, refreshes, and closes state.json beats[sessionId]
+const cliStart = runCliBeat([
+  "--session",
+  "sid-cli",
+  "--project",
+  "demo",
+  "--turn",
+  "turn-cli-1",
+  "--start",
+  "--reply",
+  "Proceed with the refactor and run tests",
+]);
+t(
+  cliStart.ok &&
+    cliStart.beat.turnId === "turn-cli-1" &&
+    cliStart.beat.project === "demo" &&
+    cliStart.beat.running === true &&
+    typeof cliStart.beat.startedAt === "number" &&
+    typeof cliStart.beat.at === "number",
+  "cli.mjs beat --start opens a running beat in state.json",
+  JSON.stringify(cliStart),
+);
+
+const cliStep = runCliBeat([
+  "--session",
+  "sid-cli",
+  "--project",
+  "demo",
+  "--turn",
+  "turn-cli-1",
+  "--step",
+  "bash: npm test",
+]);
+t(
+  cliStep.ok &&
+    cliStep.beat.step === "bash: npm test" &&
+    cliStep.beat.running === true &&
+    cliStep.beat.at >= cliStart.beat.at,
+  "cli.mjs beat --step refreshes at and step",
+  JSON.stringify(cliStep),
+);
+
+const cliEnd = runCliBeat([
+  "--session",
+  "sid-cli",
+  "--project",
+  "demo",
+  "--turn",
+  "turn-cli-1",
+  "--end",
+]);
+t(cliEnd.ok && cliEnd.beat.running === false, "cli.mjs beat --end closes the beat", JSON.stringify(cliEnd));
+
+// A late fire-and-forget --step arriving after --end must not resurrect a closed beat
+const cliLateStep = runCliBeat([
+  "--session",
+  "sid-cli",
+  "--project",
+  "demo",
+  "--turn",
+  "turn-cli-1",
+  "--step",
+  "read: late.mjs",
+]);
+t(
+  cliLateStep.ok && cliLateStep.beat.running === false && loadState().beats["sid-cli"].running === false,
+  "late --step after --end does not reopen a closed beat",
+  JSON.stringify(cliLateStep),
+);
+
+// 3) Progress scan timing: firstMin, everyMin, maxCards, and card contents
+const sent = [];
+const mockSend = async (msg, _c, route) => {
+  sent.push({ msg, route });
+  return { channel: "email", ok: true, messageId: `<prog-${sent.length}@local>` };
+};
+
+const t0 = 1_760_000_000_000;
+updateBeat({
+  sessionId: "sid-run",
+  project: "demo",
+  turnId: "t-run-1",
+  start: true,
+  reply: "Please migrate the database and verify all suites",
+  now: t0,
+});
+updateBeat({ sessionId: "sid-run", project: "demo", turnId: "t-run-1", step: "read: lib/core.mjs", now: t0 + 1 * MIN });
+updateBeat({ sessionId: "sid-run", project: "demo", turnId: "t-run-1", step: "edit: lib/core.mjs", now: t0 + 3 * MIN });
+updateBeat({ sessionId: "sid-run", project: "demo", turnId: "t-run-1", step: "bash: node test/status.test.mjs", now: t0 + 6 * MIN });
+
+// Before firstMin (8m): 0 cards sent
+const rBeforeFirst = await runProgressScan({ now: t0 + 7 * MIN, send: mockSend, cfg: testCfg });
+t(rBeforeFirst.sent.length === 0 && sent.length === 0, "first delay respected: nothing sent at 7m (< 8m)", JSON.stringify(rBeforeFirst));
+
+// At firstMin (8m): 1st progress card sent
+const rFirst = await runProgressScan({ now: t0 + 8 * MIN, send: mockSend, cfg: testCfg });
+t(rFirst.sent.length === 1 && rFirst.sent[0].ok && sent.length === 1, "first progress card sent at 8m", JSON.stringify(rFirst));
+const firstHtml = sent[0]?.msg?.html || "";
+const firstSubj = sent[0]?.msg?.subject || "";
+t(
+  firstHtml.includes('data-card="pi-notify-smart"') &&
+    firstHtml.includes('data-kind="progress"') &&
+    firstHtml.includes("Ongoing") &&
+    firstHtml.includes("Please migrate the database and verify all suites") &&
+    firstHtml.includes("8m") &&
+    firstHtml.includes("bash: node test/status.test.mjs") &&
+    firstHtml.includes("read: lib/core.mjs") &&
+    firstHtml.includes("edit: lib/core.mjs") &&
+    firstSubj.includes("STILL WORKING") &&
+    !firstSubj.includes("#pn:"),
+  "progress card uses shared template, quotes starting reply, shows elapsed time, current step and recent steps, with no #pn tag",
+);
+
+// Cadence respected: before everyMin (20m after 8m = 28m) -> nothing sent
+const rTooSoon = await runProgressScan({ now: t0 + 27 * MIN, send: mockSend, cfg: testCfg });
+t(rTooSoon.sent.length === 0 && sent.length === 1, "cadence respected: nothing sent 19m after first card (< 20m)", JSON.stringify(rTooSoon));
+
+// At 28m (20m after 8m): 2nd card sent
+const rSecond = await runProgressScan({ now: t0 + 28 * MIN, send: mockSend, cfg: testCfg });
+t(rSecond.sent.length === 1 && sent.length === 2, "2nd progress card sent after 20m cadence (at 28m)", JSON.stringify(rSecond));
+
+// At 48m: 3rd card sent
+const rThird = await runProgressScan({ now: t0 + 48 * MIN, send: mockSend, cfg: testCfg });
+t(rThird.sent.length === 1 && sent.length === 3, "3rd progress card sent at 48m", JSON.stringify(rThird));
+
+// At 68m: 4th card sent (hits maxCards = 4)
+const rFourth = await runProgressScan({ now: t0 + 68 * MIN, send: mockSend, cfg: testCfg });
+t(rFourth.sent.length === 1 && sent.length === 4, "4th progress card sent at 68m (reaches maxCards=4)", JSON.stringify(rFourth));
+
+// maxCards respected: at 88m and 120m -> 0 cards sent
+const rOver1 = await runProgressScan({ now: t0 + 88 * MIN, send: mockSend, cfg: testCfg });
+const rOver2 = await runProgressScan({ now: t0 + 120 * MIN, send: mockSend, cfg: testCfg });
+t(
+  rOver1.sent.length === 0 && rOver2.sent.length === 0 && sent.length === 4,
+  "maxCards respected: no 5th card sent after hitting maxCards=4",
+  JSON.stringify({ rOver1, rOver2, total: sent.length }),
+);
+
+// 4) Nothing at all once the beat is closed
+const sentBeforeClose = sent.length;
+updateBeat({ sessionId: "sid-closed", project: "demo", turnId: "t-close-1", start: true, step: "read: a.mjs", now: t0 });
+updateBeat({ sessionId: "sid-closed", project: "demo", turnId: "t-close-1", end: true, now: t0 + 2 * MIN });
+const rAfterClose1 = await runProgressScan({ now: t0 + 10 * MIN, send: mockSend, cfg: testCfg });
+const rAfterClose2 = await runProgressScan({ now: t0 + 40 * MIN, send: mockSend, cfg: testCfg });
+t(
+  rAfterClose1.sent.length === 0 && rAfterClose2.sent.length === 0 && sent.length === sentBeforeClose,
+  "nothing at all is sent once the beat is closed",
+  JSON.stringify({ rAfterClose1, rAfterClose2 }),
+);
+
+// Closing mid-turn stops further progress cards immediately
+updateBeat({ sessionId: "sid-mid", project: "demo", turnId: "t-mid-1", start: true, step: "bash: build", now: t0 });
+const rMid1 = await runProgressScan({ now: t0 + 9 * MIN, send: mockSend, cfg: testCfg });
+t(rMid1.sent.length === 1, "mid-turn running session sends 1st progress card at 9m");
+updateBeat({ sessionId: "sid-mid", project: "demo", turnId: "t-mid-1", end: true, now: t0 + 12 * MIN });
+const rMid2 = await runProgressScan({ now: t0 + 35 * MIN, send: mockSend, cfg: testCfg });
+t(rMid2.sent.length === 0, "closing mid-turn stops further progress cards immediately");
+
+// 5) Session mute and pause suppress progress cards
+updateBeat({ sessionId: "sid-muted", project: "custom", turnId: "t-mute-1", start: true, step: "bash: work", now: t0 });
+const rMuted = await runProgressScan({ now: t0 + 15 * MIN, send: mockSend, cfg: testCfg });
+t(rMuted.sent.length === 0, "session-level progress mute suppresses cards for that session");
+
+updateBeat({ sessionId: "sid-pause", project: "demo", turnId: "t-pause-1", start: true, step: "bash: work", now: t0 });
+fs.writeFileSync(PAUSE_PATH, new Date().toISOString());
+const rPaused = await runProgressScan({ now: t0 + 15 * MIN, send: mockSend, cfg: testCfg });
+fs.rmSync(PAUSE_PATH, { force: true });
+t(rPaused.sent.length === 0 && rPaused.skipped === "paused", "paused store suppresses progress cards", JSON.stringify(rPaused));
+
+// 6) Halted ("Interrupted - go back to Pi") config defaults & per-level resolution
+t(
+  defCfg.notify?.halted?.enabled === true && defCfg.notify?.halted?.afterMin === 4,
+  "config defaults include notify.halted { enabled: true, afterMin: 4 }",
+  JSON.stringify(defCfg.notify?.halted),
+);
+
+const haltedCfg = {
+  ...testCfg,
+  web: { ...testCfg.web, baseUrl: "http://pi-test.local:8790" },
+  email: {
+    ...testCfg.email,
+    projects: {
+      ...testCfg.email.projects,
+      fastfail: { to: ["dev@example.com"], halted: { afterMin: 2 } },
+    },
+    sessions: {
+      ...testCfg.email.sessions,
+      "sid-halt-muted": { halted: { enabled: false } },
+    },
+  },
+};
+
+const hDef = resolveHalted(haltedCfg, "demo", "sid-1");
+t(hDef.enabled === true && hDef.afterMin === 4 && hDef.source === "default", "resolveHalted falls back to defaults when unset", JSON.stringify(hDef));
+const hProj = resolveHalted(haltedCfg, "fastfail", "sid-1");
+t(hProj.enabled === true && hProj.afterMin === 2 && hProj.source === "project", "resolveHalted picks up project-level overrides", JSON.stringify(hProj));
+const hSess = resolveHalted(haltedCfg, "fastfail", "sid-halt-muted");
+t(hSess.enabled === false && hSess.source === "session", "session level can mute halted alerts without touching project/global", JSON.stringify(hSess));
+
+// Reset beats in state.json so halted assertions observe only Stage D turns
+saveState({ sent: [], beats: {} });
+const haltedSent = [];
+const mockHaltedSend = async (msg, _c, route) => {
+  haltedSent.push({ msg, route });
+  return { channel: "email", ok: true, messageId: `<halt-${haltedSent.length}@local>` };
+};
+
+// 7) Stale running heartbeat sends exactly ONE red halted card per turnId
+updateBeat({ sessionId: "sid-stale", project: "demo", turnId: "t-stale-1", start: true, step: "read: schema.sql", now: t0 });
+updateBeat({ sessionId: "sid-stale", project: "demo", turnId: "t-stale-1", step: "bash: migrate-db", now: t0 + 2 * MIN });
+
+// At t0 + 5m (3m since last beat at t0 + 2m < afterMin=4m): nothing sent
+const hBefore = await runHaltedScan({ now: t0 + 5 * MIN, send: mockHaltedSend, cfg: haltedCfg });
+t(hBefore.sent.length === 0 && haltedSent.length === 0, "halted respects afterMin: nothing sent 3m after last beat (< 4m)", JSON.stringify(hBefore));
+
+// At t0 + 6m (4m since last beat >= afterMin=4m): 1 red halted card sent
+const hStale = await runHaltedScan({ now: t0 + 6 * MIN, send: mockHaltedSend, cfg: haltedCfg });
+t(
+  hStale.sent.length === 1 && hStale.sent[0].ok && hStale.sent[0].reason === "stale" && haltedSent.length === 1,
+  "stale running beat sends halted card at afterMin (4m)",
+  JSON.stringify(hStale),
+);
+const hHtml = haltedSent[0]?.msg?.html || "";
+const hSubj = haltedSent[0]?.msg?.subject || "";
+const hText = haltedSent[0]?.msg?.text || "";
+t(
+  hHtml.includes('data-card="pi-notify-smart"') &&
+    hHtml.includes('data-kind="halted"') &&
+    hHtml.includes("#B4232A") &&
+    hHtml.includes("Interrupted - go back to Pi") &&
+    hHtml.includes("Go back to the Pi interface") &&
+    hHtml.includes("bash: migrate-db") &&
+    hHtml.includes("6m") &&
+    hHtml.includes("http://pi-test.local:8790") &&
+    hText.includes("http://pi-test.local:8790") &&
+    hSubj.includes("!") &&
+    hSubj.includes("Interrupted") &&
+    !hSubj.includes("#pn:"),
+  "halted card is red, uses shared template, has ! in subject, names last step, elapsed time, and base URL",
+);
+
+// Repeated scans for the same turnId must never send a 2nd halted card
+const hRepeat1 = await runHaltedScan({ now: t0 + 12 * MIN, send: mockHaltedSend, cfg: haltedCfg });
+const hRepeat2 = await runHaltedScan({ now: t0 + 30 * MIN, send: mockHaltedSend, cfg: haltedCfg });
+t(
+  hRepeat1.sent.length === 0 && hRepeat2.sent.length === 0 && haltedSent.length === 1,
+  "exactly ONE halted card is sent per turnId across repeated scans",
+  JSON.stringify({ hRepeat1, hRepeat2, total: haltedSent.length }),
+);
+
+// A fresh turnId on the same session can produce its own halted card if it also stalls
+updateBeat({ sessionId: "sid-stale", project: "demo", turnId: "t-stale-2", start: true, step: "bash: reindex", now: t0 + 40 * MIN });
+const hNewTurn = await runHaltedScan({ now: t0 + 45 * MIN, send: mockHaltedSend, cfg: haltedCfg });
+t(
+  hNewTurn.sent.length === 1 && hNewTurn.sent[0].turnId === "t-stale-2" && haltedSent.length === 2,
+  "a new turnId on the same session gets its own single halted card if it stalls",
+  JSON.stringify(hNewTurn),
+);
+
+// 8) Explicit error report sends ONE halted card immediately (before afterMin)
+updateBeat({ sessionId: "sid-err", project: "demo", turnId: "t-err-1", start: true, step: "bash: deploy", now: t0 });
+const cliErr = runCliBeat([
+  "--session",
+  "sid-err",
+  "--project",
+  "demo",
+  "--turn",
+  "t-err-1",
+  "--error",
+  "Process exited with code 137 (OOM)",
+]);
+t(cliErr.ok && cliErr.beat.error === "Process exited with code 137 (OOM)", "cli.mjs beat --error records explicit error on beat", JSON.stringify(cliErr));
+const hErr = await runHaltedScan({ now: t0 + 1 * MIN, send: mockHaltedSend, cfg: haltedCfg });
+const errHtml = haltedSent[haltedSent.length - 1]?.msg?.html || "";
+t(
+  hErr.sent.length === 1 &&
+    hErr.sent[0].reason === "error" &&
+    errHtml.includes("Process exited with code 137 (OOM)") &&
+    errHtml.includes("bash: deploy") &&
+    errHtml.includes("http://pi-test.local:8790"),
+  "explicit error on beat sends halted card immediately before afterMin",
+  JSON.stringify(hErr),
+);
+const hErrAgain = await runHaltedScan({ now: t0 + 10 * MIN, send: mockHaltedSend, cfg: haltedCfg });
+t(hErrAgain.sent.length === 0, "explicit error turn never sends a second halted card on later scans", JSON.stringify(hErrAgain));
+
+// Direct reportHalted() helper sends immediately and dedupes against subsequent calls and scans
+updateBeat({ sessionId: "sid-rep", project: "demo", turnId: "t-rep-1", start: true, step: "edit: server.mjs", now: t0 });
+const rep1 = await reportHalted({
+  sessionId: "sid-rep",
+  project: "demo",
+  turnId: "t-rep-1",
+  error: "Unhandled exception in tool",
+  now: t0 + 1 * MIN,
+  send: mockHaltedSend,
+  cfg: haltedCfg,
+});
+const rep2 = await reportHalted({
+  sessionId: "sid-rep",
+  project: "demo",
+  turnId: "t-rep-1",
+  error: "Unhandled exception in tool",
+  now: t0 + 2 * MIN,
+  send: mockHaltedSend,
+  cfg: haltedCfg,
+});
+const repScan = await runHaltedScan({ now: t0 + 10 * MIN, send: mockHaltedSend, cfg: haltedCfg });
+t(
+  rep1.ok === true && rep2.skipped === "already sent" && repScan.sent.length === 0,
+  "reportHalted sends once and dedupes against repeat calls and scans for the same turnId",
+  JSON.stringify({ rep1, rep2, repScan }),
+);
+
+// 9) A turn that closed normally NEVER produces a halted card
+const sentBeforeNormalClose = haltedSent.length;
+updateBeat({ sessionId: "sid-ok-close", project: "demo", turnId: "t-ok-1", start: true, step: "bash: npm test", now: t0 });
+updateBeat({ sessionId: "sid-ok-close", project: "demo", turnId: "t-ok-1", end: true, now: t0 + 2 * MIN });
+const hClosed1 = await runHaltedScan({ now: t0 + 10 * MIN, send: mockHaltedSend, cfg: haltedCfg });
+const hClosed2 = await runHaltedScan({ now: t0 + 60 * MIN, send: mockHaltedSend, cfg: haltedCfg });
+const hLateErr = await reportHalted({
+  sessionId: "sid-ok-close",
+  project: "demo",
+  turnId: "t-ok-1",
+  error: "late noise after normal close",
+  now: t0 + 12 * MIN,
+  send: mockHaltedSend,
+  cfg: haltedCfg,
+});
+t(
+  hClosed1.sent.length === 0 &&
+    hClosed2.sent.length === 0 &&
+    hLateErr.skipped === "closed normally" &&
+    haltedSent.length === sentBeforeNormalClose,
+  "a turn that closed normally never produces a halted card (even on later scan or late error)",
+  JSON.stringify({ hClosed1, hClosed2, hLateErr }),
+);
+
+// 10) Session-level halted mute and paused store suppress halted cards
+updateBeat({ sessionId: "sid-halt-muted", project: "fastfail", turnId: "t-hmute-1", start: true, step: "bash: work", now: t0 });
+const hMuted = await runHaltedScan({ now: t0 + 10 * MIN, send: mockHaltedSend, cfg: haltedCfg });
+t(hMuted.sent.length === 0, "session-level halted mute suppresses halted alerts for that session", JSON.stringify(hMuted));
+
+updateBeat({ sessionId: "sid-halt-pause", project: "demo", turnId: "t-hpause-1", start: true, step: "bash: work", now: t0 });
+fs.writeFileSync(PAUSE_PATH, new Date().toISOString());
+const hPaused = await runHaltedScan({ now: t0 + 10 * MIN, send: mockHaltedSend, cfg: haltedCfg });
+fs.rmSync(PAUSE_PATH, { force: true });
+t(hPaused.sent.length === 0 && hPaused.skipped === "paused", "paused store suppresses halted alerts", JSON.stringify(hPaused));
+
+// 11) Pi Web native compact status bar (lib/statusbar.mjs)
+const hasBarePiNotify = (s) => typeof s === "string" && /pi-notify(?!-smart)/.test(s);
+
+t(
+  STATUS_KEY === "pi-notify-smart" &&
+    STATUS_ICON === "🔔" &&
+    BAR_WIDTH === 10 &&
+    STATUS_REFRESH_MS === 30_000 &&
+    REPLY_FLASH_MS === 4_000,
+  "statusbar constants match contract (key=pi-notify-smart, icon=🔔, 10-block bar, 30s refresh, 4s reply flash)",
+);
+
+t(
+  renderProgressBar(0, 30 * MIN) === "░░░░░░░░░░" &&
+    renderProgressBar(18 * MIN, 30 * MIN) === "██████░░░░" &&
+    renderProgressBar(30 * MIN, 30 * MIN) === "██████████" &&
+    renderProgressBar(45 * MIN, 30 * MIN) === "██████████" &&
+    renderProgressBar(-5 * MIN, 30 * MIN) === "░░░░░░░░░░",
+  "renderProgressBar produces 10-block Unicode bars and clamps bounds",
+);
+
+const sbIdle = formatStatusBar({ phase: "idle" }, t0);
+const sbClosed = formatStatusBar({ phase: "closed" }, t0);
+const sbNull = formatStatusBar(null, t0);
+t(sbIdle === undefined && sbClosed === undefined && sbNull === undefined, "formatStatusBar returns undefined for idle/closed/null");
+
+const sbSending = formatStatusBar({ phase: "sending" }, t0);
+t(
+  sbSending === "🔔 pi-notify-smart · 📤 summarizing & sending…" && !hasBarePiNotify(sbSending),
+  "formatStatusBar sending state matches contract and uses pi-notify-smart",
+  sbSending,
+);
+
+const sbWaiting = formatStatusBar(
+  {
+    phase: "waiting",
+    createdAt: t0,
+    lastMailAt: t0,
+    expires: t0 + 120 * MIN,
+    emailsSent: 1,
+    reminder: { enabled: true, intervalMin: 30, maxTotal: 5 },
+  },
+  t0 + 18 * MIN,
+);
+t(
+  sbWaiting === "🔔 pi-notify-smart · ⏳ waiting reply [██████░░░░] 18m/30m · next reminder 12m (1/5)" && !hasBarePiNotify(sbWaiting),
+  "formatStatusBar waiting state renders 10-block countdown progress bar with reminder interval and count",
+  sbWaiting,
+);
+
+const sbWaitingRem2 = formatStatusBar(
+  {
+    phase: "waiting",
+    createdAt: t0,
+    lastMailAt: t0 + 30 * MIN,
+    expires: t0 + 120 * MIN,
+    emailsSent: 2,
+    reminder: { enabled: true, intervalMin: 30, maxTotal: 5 },
+  },
+  t0 + 45 * MIN,
+);
+t(
+  sbWaitingRem2 === "🔔 pi-notify-smart · ⏳ waiting reply [█████░░░░░] 15m/30m · next reminder 15m (2/5)" && !hasBarePiNotify(sbWaitingRem2),
+  "formatStatusBar waiting state resets progress bar after reminder send and advances counter (2/5)",
+  sbWaitingRem2,
+);
+
+const sbWaitingDisabled = formatStatusBar(
+  {
+    phase: "waiting",
+    createdAt: t0,
+    lastMailAt: t0,
+    expires: t0 + 120 * MIN,
+    emailsSent: 1,
+    reminder: { enabled: false, intervalMin: 30, maxTotal: 5 },
+  },
+  t0 + 12 * MIN,
+);
+t(
+  sbWaitingDisabled === "🔔 pi-notify-smart · ⏳ waiting reply (12m elapsed)" && !hasBarePiNotify(sbWaitingDisabled),
+  "formatStatusBar falls back to elapsed-only when reminders are disabled",
+  sbWaitingDisabled,
+);
+
+const sbWaitingExhausted = formatStatusBar(
+  {
+    phase: "waiting",
+    createdAt: t0,
+    lastMailAt: t0,
+    expires: t0 + 120 * MIN,
+    emailsSent: 5,
+    reminder: { enabled: true, intervalMin: 30, maxTotal: 5 },
+  },
+  t0 + 12 * MIN,
+);
+t(
+  sbWaitingExhausted === "🔔 pi-notify-smart · ⏳ waiting reply (12m elapsed)" && !hasBarePiNotify(sbWaitingExhausted),
+  "formatStatusBar falls back to elapsed-only when reminders are exhausted",
+  sbWaitingExhausted,
+);
+
+const sbExpired = formatStatusBar(
+  {
+    phase: "waiting",
+    createdAt: t0,
+    lastMailAt: t0,
+    expires: t0 + 60 * MIN,
+    emailsSent: 1,
+    reminder: { enabled: true, intervalMin: 30, maxTotal: 5 },
+  },
+  t0 + 60 * MIN,
+);
+t(sbExpired === undefined, "formatStatusBar returns undefined once card expires", String(sbExpired));
+
+const sbReplied = formatStatusBar({ phase: "replied", repliedAt: t0, flashMs: 4_000 }, t0 + 1_000);
+const sbRepliedAfter = formatStatusBar({ phase: "replied", repliedAt: t0, flashMs: 4_000 }, t0 + 4_000);
+t(
+  sbReplied === "🔔 pi-notify-smart · ✅ reply received" && !hasBarePiNotify(sbReplied) && sbRepliedAfter === undefined,
+  "formatStatusBar shows reply received during flash window and clears after",
+  JSON.stringify({ sbReplied, sbRepliedAfter }),
+);
+
+// Controller lifecycle: sending -> waiting -> local refresh -> reminder sync -> reply flash -> clear -> close/expiry
+const calls = [];
+let fakeNow = t0;
+const ctrl = createStatusBarController({
+  setStatus: (key, text) => calls.push({ key, text }),
+  now: () => fakeNow,
+  refreshMs: 25,
+  flashMs: 40,
+});
+
+ctrl.setSending();
+t(
+  calls.length === 1 &&
+    calls[0].key === "pi-notify-smart" &&
+    calls[0].text === "🔔 pi-notify-smart · 📤 summarizing & sending…",
+  "controller setSending emits status under key pi-notify-smart",
+  JSON.stringify(calls[0]),
+);
+
+ctrl.setWaiting({
+  questionId: "q-sb-1",
+  createdAt: t0,
+  lastMailAt: t0,
+  expires: t0 + 120 * MIN,
+  emailsSent: 1,
+  reminder: { enabled: true, intervalMin: 30, maxTotal: 5 },
+});
+t(
+  calls[calls.length - 1].text === "🔔 pi-notify-smart · ⏳ waiting reply [░░░░░░░░░░] 0m/30m · next reminder 30m (1/5)",
+  "controller setWaiting emits initial 0m/30m waiting bar",
+  JSON.stringify(calls[calls.length - 1]),
+);
+
+// Advance fake clock and let local refresh interval fire (no CLI spawns)
+fakeNow = t0 + 18 * MIN;
+await new Promise((r) => setTimeout(r, 45));
+t(
+  calls[calls.length - 1].text === "🔔 pi-notify-smart · ⏳ waiting reply [██████░░░░] 18m/30m · next reminder 12m (1/5)",
+  "controller local refresh timer updates bar from cached timestamps without CLI spawns",
+  JSON.stringify(calls[calls.length - 1]),
+);
+
+// Sync reminder sent -> resets bar and bumps (1/5) -> (2/5)
+fakeNow = t0 + 30 * MIN;
+ctrl.syncReminderSent({ questionId: "q-sb-1", emailsSent: 2, lastMailAt: fakeNow });
+t(
+  calls[calls.length - 1].text === "🔔 pi-notify-smart · ⏳ waiting reply [░░░░░░░░░░] 0m/30m · next reminder 30m (2/5)",
+  "controller syncReminderSent resets countdown and updates reminder counter",
+  JSON.stringify(calls[calls.length - 1]),
+);
+
+// Reply received flashes briefly then clears via setStatus("pi-notify-smart", undefined)
+ctrl.setReplied();
+t(
+  calls[calls.length - 1].key === "pi-notify-smart" &&
+    calls[calls.length - 1].text === "🔔 pi-notify-smart · ✅ reply received",
+  "controller setReplied shows reply received status",
+  JSON.stringify(calls[calls.length - 1]),
+);
+fakeNow += 5_000;
+await new Promise((r) => setTimeout(r, 70));
+t(
+  calls[calls.length - 1].key === "pi-notify-smart" && calls[calls.length - 1].text === undefined && ctrl.getState().phase === "idle",
+  "controller automatically clears status bar after reply flash",
+  JSON.stringify(calls[calls.length - 1]),
+);
+
+// Close clears immediately
+fakeNow = t0;
+ctrl.setWaiting({
+  questionId: "q-sb-2",
+  createdAt: t0,
+  lastMailAt: t0,
+  expires: t0 + 60 * MIN,
+  emailsSent: 1,
+  reminder: { enabled: true, intervalMin: 30, maxTotal: 5 },
+});
+ctrl.clear();
+t(
+  calls[calls.length - 1].key === "pi-notify-smart" && calls[calls.length - 1].text === undefined,
+  "controller clear immediately clears status bar on close",
+  JSON.stringify(calls[calls.length - 1]),
+);
+
+// Expiry clears automatically on refresh
+ctrl.setWaiting({
+  questionId: "q-sb-3",
+  createdAt: t0,
+  lastMailAt: t0,
+  expires: t0 + 60 * MIN,
+  emailsSent: 1,
+  reminder: { enabled: true, intervalMin: 30, maxTotal: 5 },
+});
+fakeNow = t0 + 61 * MIN;
+await new Promise((r) => setTimeout(r, 45));
+t(
+  calls[calls.length - 1].key === "pi-notify-smart" && calls[calls.length - 1].text === undefined && ctrl.getState().phase === "idle",
+  "controller clears status bar automatically when card expires",
+  JSON.stringify(calls[calls.length - 1]),
+);
+
+// Verify every single emitted call uses key "pi-notify-smart" and never bare "pi-notify"
+t(
+  calls.every((c) => c.key === "pi-notify-smart" && !hasBarePiNotify(c.text)),
+  'all emitted status bar updates use key "pi-notify-smart" and never bare "pi-notify"',
+);
+ctrl.dispose();
+
+console.log("\n== status-card switches: one door, per-level resolution ==");
+{
+  const { setNotifyPref, resolveAck, resolveImages } = await import("../lib/routes.mjs");
+  const CFGF = process.env.PI_NOTIFY_CONFIG;
+  loadConfig(); // make sure the sandbox config file exists
+  const r1 = setNotifyPref(CFGF, "session", "sid-sw", "ack", { throttleSec: 10 });
+  t(r1.ok && r1.ack.enabled === true && r1.ack.throttleSec === 10, "prefs ack writes a session policy; declaring a number turns it ON", JSON.stringify(r1));
+  const r2 = setNotifyPref(CFGF, "global", null, "ack", { enabled: false });
+  t(r2.ok && r2.ack.enabled === false && r2.ack.source === "global", "prefs ack off works at the global level", JSON.stringify(r2));
+  const eff = resolveAck(loadConfig(), null, "sid-sw");
+  t(eff.enabled === true && eff.throttleSec === 10 && eff.source === "session", "session rule wins over the global off (session > global)", JSON.stringify(eff));
+  const rBad = setNotifyPref(CFGF, "global", null, "progress", { firstMin: 999 });
+  t(!rBad.ok && /firstMin must be 1\.\.240/.test(rBad.error || ""), "an out-of-range number is refused", JSON.stringify(rBad));
+  const rUnset = setNotifyPref(CFGF, "session", "sid-sw", "ack", null);
+  const eff2 = resolveAck(loadConfig(), null, "sid-sw");
+  t(rUnset.ok && eff2.source === "global" && eff2.enabled === false, "unset falls back to the global rule correctly", JSON.stringify(eff2));
+  const rImg = setNotifyPref(CFGF, "project", "proj-sw", "images", { maxImages: 1, maxMbPerImage: 0.5 });
+  t(rImg.ok && rImg.images.maxImages === 1 && rImg.images.maxMbPerImage === 0.5, "prefs images tunes inline-image caps per project", JSON.stringify(rImg));
+  t(resolveImages(loadConfig(), "proj-sw", null).maxImages === 1, "resolveImages reads the project rule back");
+  const rLevel = setNotifyPref(CFGF, "planet", null, "ack", {});
+  t(!rLevel.ok, "an unknown level is refused");
+}
+
+fs.rmSync(SB, { recursive: true, force: true });
+console.log(`\nstatus.test: ${ok} ok, ${fail} fail`);
+if (fail) process.exit(1);
