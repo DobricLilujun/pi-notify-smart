@@ -80,9 +80,10 @@ jobs:
       - name: publish audit
         run: npm run audit:publish
 
-      # trusted publishing generates provenance itself: no --provenance flag, no NODE_AUTH_TOKEN
+      # trusted publishing generates provenance itself: no --provenance flag, no NODE_AUTH_TOKEN.
+      # --loglevel verbose makes npm print the exact oidc exchange diagnostic if anything mismatches.
       - name: publish to npm
-        run: npm publish
+        run: npm publish --loglevel verbose
 
       - name: it is on the registry
         run: |
