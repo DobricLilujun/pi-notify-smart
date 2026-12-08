@@ -117,7 +117,9 @@ const post = async (p, form) => {
 };
 let page = await get(`/q/${q3.id}?t=${q3.token}`);
 ok(page.status === 200 && /Send this reply to Pi/.test(page.body), "page 1: the first reply form", page.body.slice(0, 120));
-await post(`/a/${q3.id}`, { t: q3.token, msg: "yes, but only on staging" });
+ok(/data-card="reply-card"/.test(page.body) && /<svg class="mascot-wrap"/.test(page.body), "page 1: reply page uses the cute card layout with animated mascot");
+const postRes1 = await post(`/a/${q3.id}`, { t: q3.token, msg: "yes, but only on staging" });
+ok(postRes1.status === 200 && /data-card="ack-card"/.test(postRes1.body) && /Got it — working on it!/.test(postRes1.body) && /<svg class="mascot-wrap"/.test(postRes1.body), "post reply: returns cute working confirmation card with animated mascot");
 page = await get(`/q/${q3.id}?t=${q3.token}`);
 ok(/Append requirement #2 to Pi/.test(page.body), "page 2: after reply #1 the form is still there = APPEND", page.body.slice(0, 200));
 ok(/Close this card \(stop reminders\)/.test(page.body), "page 2: a Close button is offered");

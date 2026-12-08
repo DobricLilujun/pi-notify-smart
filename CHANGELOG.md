@@ -2,6 +2,13 @@
 
 ## 1.4.1 - releases come from GitHub Actions, and the suite no longer needs a laptop
 
+- **Default reminder cadence is now every 3 hours (`intervalMin: 180`, 5 emails = 15h), and cards stay replyable for 2 days (`ttlMinutes: 2880`).** Exhausting all reminders stops nagging without closing the card: replies still work until you reply directly inside Pi / Pi Web or the 2-day safety TTL expires.
+- **Default Ongoing progress cadence is now 15 minutes (`firstMin: 15, everyMin: 15, maxCards: 4`).**
+- **Cute animated card UI (English) for replies & reassurance:**
+  - The web reply page (`/q/<id>`) and confirmation page (`/a/<id>`) now render as rounded English cards with an animated Pi Buddy mascot (waving on the reply card, typing with sparkles and bouncing dots on "Got it — working on it!").
+  - Email **Got it — working on it!** receipt cards and **Still working** Ongoing cards now embed a cute animated cartoon mascot GIF (`lib/assets/mascot-working.gif`, CID-attached so it animates in Gmail, Apple Mail, and mobile clients).
+  - Email cards surface a prominent **Open Reply Card** button right above the email-reply fallback.
+- **Honest "Interrupted" detection (no more false alarms on long tools like `sleep 240`):** `runHaltedScan()` now checks the Pi session's 10s liveness stamp (`state.sessions[sid].ts`, grace 120s) in addition to the 60s turn heartbeat pulse, so a live Pi session running a long tool or command never triggers a false **Interrupted** alert.
 - **`state.json` had no write discipline, and it was spamming you.** The reply server (reminder /
   Ongoing / Interrupted scans) and one short-lived `cli.mjs` per Pi session (heartbeat) both did a
   read-modify-write of the whole file. The scan saved the snapshot it had loaded *before* its SMTP

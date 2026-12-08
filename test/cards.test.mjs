@@ -278,6 +278,36 @@ t(
   t(!htmlCard({ kind: "done", project: "demo", needs_human: false, urgency: "low", time: "now", result: "r", output: "o" }, cfgNow).includes("cid:pnimg"), "I: a card without images is unchanged (no image block)");
 }
 
+// --- Stage L: Reminder exhaustion keeps card open & listening up to 2-day TTL, closes on direct Pi reply or expiry ---
+{
+  const qL = newQuestion({ project: "demo", question: "Still listening after reminders end?", sessionId: "sid-listen", kind: "decision" });
+  t(
+    qL.ttlMinutes === 2880 && qL.expires - qL.created >= 2879 * 60_000,
+    "L: new card defaults to 2-day (2880 min) listening TTL",
+    JSON.stringify({ ttl: qL.ttlMinutes, diffMin: Math.round((qL.expires - qL.created) / 60_000) }),
+  );
+  // Exhaust all 5 reminder emails (5 x 3h = 15h): no more reminders sent, yet card is STILL replyable
+  updateQuestion(qL.id, { emailsSent: 5, lastMailAt: Date.now() - 4 * 3600_000 });
+  const rAfterMax = await runReminders({ sessionId: "sid-listen", send: async () => ({ ok: true }) });
+  t(rAfterMax.sent.length === 0, "L: after 5/5 reminders, no more reminder emails are sent");
+  const lateReply = recordReply(qL.id, qL.token, "Yes, go ahead after 20 hours!", "email");
+  t(lateReply.ok && lateReply.reply.seq === 1, "L: replying AFTER all reminders finished is still received and recorded", JSON.stringify(lateReply));
+  // Direct reply in Pi closes listening immediately
+  const closedCount = closeOpenQuestions({ sessionId: "sid-listen" });
+  t(closedCount >= 1 && !recordReply(qL.id, qL.token, "Too late", "email").ok, "L: direct Pi reply closes the card and stops listening");
+  // After 2 days without reply, the card expires and stops listening
+  const qExp = newQuestion({ project: "demo", question: "Expired after 2 days?", sessionId: "sid-exp", kind: "decision" });
+  updateQuestion(qExp.id, { expires: Date.now() - 1000 });
+  const rExp = recordReply(qExp.id, qExp.token, "After 2 days", "email");
+  t(!rExp.ok && /expired/i.test(rExp.error || ""), "L: after 2-day TTL expires, card stops listening cleanly", JSON.stringify(rExp));
+  // Email card with pageLink surfaces a prominent Open Reply Card button
+  const linkCardHtml = htmlCard(
+    { kind: "decision", project: "demo", needs_human: true, urgency: "high", time: "now", result: "r", output: "o", question: "Pick one", replyTag: `#pn:${qL.id}`, pageLink: "http://example.local:8790/q/abc?t=xyz", mailto: "mailto:a@b.com" },
+    cfgNow,
+  );
+  t(linkCardHtml.includes("Open Reply Card") && linkCardHtml.includes("http://example.local:8790/q/abc?t=xyz"), "L: email card shows prominent Open Reply Card button");
+}
+
 fs.rmSync(SB, { recursive: true, force: true });
 console.log(`\n== ${ok} ok / ${fail} FAIL ==`);
 process.exit(fail ? 1 : 0);

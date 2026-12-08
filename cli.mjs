@@ -226,7 +226,7 @@ switch (mode) {
     void beatScan();
     setInterval(beatScan, 60_000);
     console.log(
-      `heartbeat scan every 60s (progress: first ${PROG.firstMin ?? 8}m, every ${PROG.everyMin ?? 20}m, max ${PROG.maxCards ?? 4}; halted: after ${HALT.afterMin ?? 4}m)`,
+      `heartbeat scan every 60s (progress: first ${PROG.firstMin ?? 15}m, every ${PROG.everyMin ?? 15}m, max ${PROG.maxCards ?? 4}; halted: after ${HALT.afterMin ?? 4}m)`,
     );
     // Remember where this store lives: a terminal that forgot PI_NOTIFY_* then still finds the
     // same data instead of quietly creating a second store inside the npm package folder.

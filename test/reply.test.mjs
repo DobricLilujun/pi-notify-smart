@@ -60,13 +60,15 @@ t(
   defCfg.notify?.ack?.enabled === true &&
     defCfg.notify?.ack?.throttleSec === 45 &&
     defCfg.notify?.progress?.enabled === true &&
-    defCfg.notify?.progress?.firstMin === 8 &&
-    defCfg.notify?.progress?.everyMin === 20 &&
+    defCfg.notify?.progress?.firstMin === 15 &&
+    defCfg.notify?.progress?.everyMin === 15 &&
     defCfg.notify?.progress?.maxCards === 4 &&
+    defCfg.notify?.reminder?.intervalMin === 180 &&
+    defCfg.web?.ttlMinutes === 2880 &&
     defCfg.notify?.halted?.enabled === true &&
     defCfg.notify?.halted?.afterMin === 4,
-  "config defaults include notify.ack, notify.progress, and notify.halted",
-  JSON.stringify(defCfg.notify),
+  "config defaults include notify.ack, notify.progress (15m), reminder (180m), ttl (2d), and notify.halted",
+  JSON.stringify({ notify: defCfg.notify, ttl: defCfg.web?.ttlMinutes }),
 );
 
 const ackLevelCfg = {
@@ -105,11 +107,13 @@ t(
   sentAcks[0]?.msg?.html.includes('data-card="pi-notify-smart"') &&
     sentAcks[0]?.msg?.html.includes('data-kind="ack"') &&
     sentAcks[0]?.msg?.html.includes("Got it") &&
+    sentAcks[0]?.msg?.html.includes('src="cid:pnmascot"') &&
+    (sentAcks[0]?.msg?.images || []).some((im) => im.cid === "pnmascot" && /mascot-working\.gif$/.test(im.name)) &&
     sentAcks[0]?.msg?.html.includes("Ship plan B and keep rollback") &&
     sentAcks[0]?.msg?.html.includes(`#pn:${q0.id}`) &&
     sentAcks[0]?.msg?.html.includes("demo") &&
     /No reply needed/i.test(sentAcks[0]?.msg?.html),
-  "ack receipt uses card template, quotes reply verbatim, shows card id/project/time and says no reply is needed",
+  "ack receipt uses card template with cute mascot GIF, quotes reply verbatim, shows card id/project/time and says no reply is needed",
 );
 
 // 2) None for a duplicate reply (even well outside the throttle window)

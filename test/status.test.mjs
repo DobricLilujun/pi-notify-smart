@@ -51,11 +51,13 @@ function runCliBeat(args) {
 const defCfg = loadConfig();
 t(
   defCfg.notify?.progress?.enabled === true &&
-    defCfg.notify?.progress?.firstMin === 8 &&
-    defCfg.notify?.progress?.everyMin === 20 &&
-    defCfg.notify?.progress?.maxCards === 4,
-  "config defaults include notify.progress { enabled: true, firstMin: 8, everyMin: 20, maxCards: 4 }",
-  JSON.stringify(defCfg.notify?.progress),
+    defCfg.notify?.progress?.firstMin === 15 &&
+    defCfg.notify?.progress?.everyMin === 15 &&
+    defCfg.notify?.progress?.maxCards === 4 &&
+    defCfg.notify?.reminder?.intervalMin === 180 &&
+    defCfg.web?.ttlMinutes === 2880,
+  "config defaults include notify.progress { firstMin: 15, everyMin: 15, maxCards: 4 }, reminder 180m, ttl 2880m (2d)",
+  JSON.stringify({ progress: defCfg.notify?.progress, reminder: defCfg.notify?.reminder, ttl: defCfg.web?.ttlMinutes }),
 );
 
 const testCfg = {
@@ -78,7 +80,7 @@ const testCfg = {
 
 const pDef = resolveProgress(testCfg, "demo", "sid-1");
 t(
-  pDef.enabled === true && pDef.firstMin === 8 && pDef.everyMin === 20 && pDef.maxCards === 4 && pDef.source === "default",
+  pDef.enabled === true && pDef.firstMin === 15 && pDef.everyMin === 15 && pDef.maxCards === 4 && pDef.source === "default",
   "resolveProgress falls back to defaults when unset",
   JSON.stringify(pDef),
 );
@@ -196,15 +198,15 @@ function pulseRunning(now) {
   }
 }
 
-// Before firstMin (8m): 0 cards sent
-pulseRunning(t0 + 7 * MIN);
-const rBeforeFirst = await runProgressScan({ now: t0 + 7 * MIN, send: mockSend, cfg: testCfg });
-t(rBeforeFirst.sent.length === 0 && sent.length === 0, "first delay respected: nothing sent at 7m (< 8m)", JSON.stringify(rBeforeFirst));
+// Before firstMin (15m): 0 cards sent
+pulseRunning(t0 + 14 * MIN);
+const rBeforeFirst = await runProgressScan({ now: t0 + 14 * MIN, send: mockSend, cfg: testCfg });
+t(rBeforeFirst.sent.length === 0 && sent.length === 0, "first delay respected: nothing sent at 14m (< 15m)", JSON.stringify(rBeforeFirst));
 
-// At firstMin (8m): 1st progress card sent
-pulseRunning(t0 + 8 * MIN);
-const rFirst = await runProgressScan({ now: t0 + 8 * MIN, send: mockSend, cfg: testCfg });
-t(rFirst.sent.length === 1 && rFirst.sent[0].ok && sent.length === 1, "first progress card sent at 8m", JSON.stringify(rFirst));
+// At firstMin (15m): 1st progress card sent
+pulseRunning(t0 + 15 * MIN);
+const rFirst = await runProgressScan({ now: t0 + 15 * MIN, send: mockSend, cfg: testCfg });
+t(rFirst.sent.length === 1 && rFirst.sent[0].ok && sent.length === 1, "first progress card sent at 15m", JSON.stringify(rFirst));
 const firstHtml = sent[0]?.msg?.html || "";
 const firstSubj = sent[0]?.msg?.subject || "";
 t(
@@ -212,38 +214,40 @@ t(
     firstHtml.includes('data-kind="progress"') &&
     firstHtml.includes("Ongoing") &&
     firstHtml.includes("Please migrate the database and verify all suites") &&
-    firstHtml.includes("8m") &&
+    firstHtml.includes("15m") &&
     firstHtml.includes("bash: node test/status.test.mjs") &&
     firstHtml.includes("read: lib/core.mjs") &&
     firstHtml.includes("edit: lib/core.mjs") &&
+    firstHtml.includes('src="cid:pnmascot"') &&
+    (sent[0]?.msg?.images || []).some((im) => im.cid === "pnmascot" && /mascot-working\.gif$/.test(im.name)) &&
     firstSubj.includes("STILL WORKING") &&
     !firstSubj.includes("#pn:"),
-  "progress card uses shared template, quotes starting reply, shows elapsed time, current step and recent steps, with no #pn tag",
+  "progress card uses shared template, cute mascot GIF, quotes starting reply, shows elapsed time, current step and recent steps, with no #pn tag",
 );
 
-// Cadence respected: before everyMin (20m after 8m = 28m) -> nothing sent
-pulseRunning(t0 + 27 * MIN);
-const rTooSoon = await runProgressScan({ now: t0 + 27 * MIN, send: mockSend, cfg: testCfg });
-t(rTooSoon.sent.length === 0 && sent.length === 1, "cadence respected: nothing sent 19m after first card (< 20m)", JSON.stringify(rTooSoon));
+// Cadence respected: before everyMin (15m after 15m = 30m) -> nothing sent
+pulseRunning(t0 + 29 * MIN);
+const rTooSoon = await runProgressScan({ now: t0 + 29 * MIN, send: mockSend, cfg: testCfg });
+t(rTooSoon.sent.length === 0 && sent.length === 1, "cadence respected: nothing sent 14m after first card (< 15m)", JSON.stringify(rTooSoon));
 
-// At 28m (20m after 8m): 2nd card sent
-pulseRunning(t0 + 28 * MIN);
-const rSecond = await runProgressScan({ now: t0 + 28 * MIN, send: mockSend, cfg: testCfg });
-t(rSecond.sent.length === 1 && sent.length === 2, "2nd progress card sent after 20m cadence (at 28m)", JSON.stringify(rSecond));
+// At 30m (15m after 15m): 2nd card sent
+pulseRunning(t0 + 30 * MIN);
+const rSecond = await runProgressScan({ now: t0 + 30 * MIN, send: mockSend, cfg: testCfg });
+t(rSecond.sent.length === 1 && sent.length === 2, "2nd progress card sent after 15m cadence (at 30m)", JSON.stringify(rSecond));
 
-// At 48m: 3rd card sent
-pulseRunning(t0 + 48 * MIN);
-const rThird = await runProgressScan({ now: t0 + 48 * MIN, send: mockSend, cfg: testCfg });
-t(rThird.sent.length === 1 && sent.length === 3, "3rd progress card sent at 48m", JSON.stringify(rThird));
+// At 45m: 3rd card sent
+pulseRunning(t0 + 45 * MIN);
+const rThird = await runProgressScan({ now: t0 + 45 * MIN, send: mockSend, cfg: testCfg });
+t(rThird.sent.length === 1 && sent.length === 3, "3rd progress card sent at 45m", JSON.stringify(rThird));
 
-// At 68m: 4th card sent (hits maxCards = 4)
-pulseRunning(t0 + 68 * MIN);
-const rFourth = await runProgressScan({ now: t0 + 68 * MIN, send: mockSend, cfg: testCfg });
-t(rFourth.sent.length === 1 && sent.length === 4, "4th progress card sent at 68m (reaches maxCards=4)", JSON.stringify(rFourth));
+// At 60m: 4th card sent (hits maxCards = 4)
+pulseRunning(t0 + 60 * MIN);
+const rFourth = await runProgressScan({ now: t0 + 60 * MIN, send: mockSend, cfg: testCfg });
+t(rFourth.sent.length === 1 && sent.length === 4, "4th progress card sent at 60m (reaches maxCards=4)", JSON.stringify(rFourth));
 
-// maxCards respected: at 88m and 120m -> 0 cards sent
-pulseRunning(t0 + 88 * MIN);
-const rOver1 = await runProgressScan({ now: t0 + 88 * MIN, send: mockSend, cfg: testCfg });
+// maxCards respected: at 75m and 120m -> 0 cards sent
+pulseRunning(t0 + 75 * MIN);
+const rOver1 = await runProgressScan({ now: t0 + 75 * MIN, send: mockSend, cfg: testCfg });
 pulseRunning(t0 + 120 * MIN);
 const rOver2 = await runProgressScan({ now: t0 + 120 * MIN, send: mockSend, cfg: testCfg });
 t(
@@ -256,8 +260,8 @@ t(
 const sentBeforeClose = sent.length;
 updateBeat({ sessionId: "sid-closed", project: "demo", turnId: "t-close-1", start: true, step: "read: a.mjs", now: t0 });
 updateBeat({ sessionId: "sid-closed", project: "demo", turnId: "t-close-1", end: true, now: t0 + 2 * MIN });
-pulseRunning(t0 + 10 * MIN);
-const rAfterClose1 = await runProgressScan({ now: t0 + 10 * MIN, send: mockSend, cfg: testCfg });
+pulseRunning(t0 + 16 * MIN);
+const rAfterClose1 = await runProgressScan({ now: t0 + 16 * MIN, send: mockSend, cfg: testCfg });
 pulseRunning(t0 + 40 * MIN);
 const rAfterClose2 = await runProgressScan({ now: t0 + 40 * MIN, send: mockSend, cfg: testCfg });
 t(
@@ -268,10 +272,10 @@ t(
 
 // Closing mid-turn stops further progress cards immediately
 updateBeat({ sessionId: "sid-mid", project: "demo", turnId: "t-mid-1", start: true, step: "bash: build", now: t0 });
-pulseRunning(t0 + 9 * MIN);
-const rMid1 = await runProgressScan({ now: t0 + 9 * MIN, send: mockSend, cfg: testCfg });
-t(rMid1.sent.length === 1, "mid-turn running session sends 1st progress card at 9m");
-updateBeat({ sessionId: "sid-mid", project: "demo", turnId: "t-mid-1", end: true, now: t0 + 12 * MIN });
+pulseRunning(t0 + 16 * MIN);
+const rMid1 = await runProgressScan({ now: t0 + 16 * MIN, send: mockSend, cfg: testCfg });
+t(rMid1.sent.length === 1, "mid-turn running session sends 1st progress card at 16m");
+updateBeat({ sessionId: "sid-mid", project: "demo", turnId: "t-mid-1", end: true, now: t0 + 18 * MIN });
 pulseRunning(t0 + 35 * MIN);
 const rMid2 = await runProgressScan({ now: t0 + 35 * MIN, send: mockSend, cfg: testCfg });
 t(rMid2.sent.length === 0, "closing mid-turn stops further progress cards immediately");
@@ -505,6 +509,36 @@ t(hPaused.sent.length === 0 && hPaused.skipped === "paused", "paused store suppr
     /setInterval\(\s*\(\)\s*=>\s*\{[\s\S]{0,200}fireBeat\(\["--turn", run\.turnId/.test(extSrc) && /, 60_000\)/.test(extSrc),
     "the extension pulses a running turn every 60s (a long single tool must not look like death)",
   );
+
+  // 10b) Live Pi session executing a long tool (e.g. `bash: sleep 240`): beat.at goes quiet
+  // past afterMin (4m), but st.sessions[sid].ts is fresh because the extension still pings every 10s.
+  // MUST NOT fire Interrupted, and MUST still allow Ongoing at 15m; once session ping stops (>120s),
+  // THEN Interrupted fires.
+  const tLong = Date.now() + 100 * MIN;
+  updateBeat({ sessionId: "sid-long-tool", project: "demo", turnId: "t-sleep-240", start: true, step: "bash: sleep 240", now: tLong });
+  const stLive = loadState();
+  stLive.sessions = { ...(stLive.sessions || {}), "sid-long-tool": { project: "demo", ts: tLong + 16 * MIN - 10_000 } };
+  saveState(stLive);
+  const hWhileLive = await runHaltedScan({ now: tLong + 16 * MIN, send: mockHaltedSend, cfg: haltedCfg });
+  t(
+    !hWhileLive.sent.some((x) => x.sessionId === "sid-long-tool"),
+    "live session running a long tool (beat quiet 16m, session ping 10s ago) NEVER fires Interrupted",
+    JSON.stringify(hWhileLive.sent),
+  );
+  const pWhileLive = await runProgressScan({ now: tLong + 16 * MIN, send: mockSend, cfg: testCfg });
+  t(
+    pWhileLive.sent.some((x) => x.sessionId === "sid-long-tool" && x.ok),
+    "live session running a long tool DOES send Ongoing progress card at 15m+",
+    JSON.stringify(pWhileLive.sent),
+  );
+  // Now the session actually dies (no ping for 3 minutes > liveGraceSec=120s)
+  const hAfterDeath = await runHaltedScan({ now: tLong + 19 * MIN, send: mockHaltedSend, cfg: haltedCfg });
+  t(
+    hAfterDeath.sent.some((x) => x.sessionId === "sid-long-tool" && x.reason === "stale"),
+    "once the Pi session stops pinging (>120s), Interrupted DOES fire",
+    JSON.stringify(hAfterDeath.sent),
+  );
+  updateBeat({ sessionId: "sid-long-tool", project: "demo", turnId: "t-sleep-240", end: true, now: tLong + 20 * MIN });
 }
 
 // 11) Pi Web native compact status bar (lib/statusbar.mjs)

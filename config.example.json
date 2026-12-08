@@ -73,7 +73,7 @@
     "port": 8790,
     "baseUrl": "http://YOUR-LAN-IP:8790",
     "adminToken": "",
-    "ttlMinutes": 120,
+    "ttlMinutes": 2880,
     "enabled": true
   },
   "notify": {
@@ -82,8 +82,14 @@
     "reuseOpenQuestion": true,
     "reminder": {
       "enabled": true,
-      "intervalMin": 30,
+      "intervalMin": 180,
       "maxTotal": 5
+    },
+    "progress": {
+      "enabled": true,
+      "firstMin": 15,
+      "everyMin": 15,
+      "maxCards": 4
     },
     "thread": {
       "enabled": true,
