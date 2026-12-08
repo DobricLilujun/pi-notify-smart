@@ -10,6 +10,7 @@ import { fileURLToPath } from "node:url";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const PORT = Number(process.env.PN_TEST_PORT || 8899);
+const SERVE_RUN = fs.mkdtempSync(path.join(os.tmpdir(), "pn-serve-run-"));
 let ok = 0;
 let bad = 0;
 const res = (label, cond, detail = "") => {
@@ -65,9 +66,18 @@ function serveOutput(withImap) {
       env: {
         ...process.env,
         PI_NOTIFY_CONFIG: cfgPath,
-        PI_NOTIFY_RUN_ROOT: fs.mkdtempSync(path.join(os.tmpdir(), "pn-serve-run-")),
+        PI_NOTIFY_RUN_ROOT: SERVE_RUN,
         PI_NOTIFY_INBOX: path.join(os.tmpdir(), "pn-serve-inbox.json"),
         PI_NOTIFY_STATE: path.join(os.tmpdir(), "pn-serve-state.json"),
+        // every store path is explicit: an inherited PI_NOTIFY_* (or this machine's store
+        // pointer) must never point the serve loop at the production store
+        PI_NOTIFY_NO_STORE_POINTER: "1",
+        PI_NOTIFY_PAUSE: path.join(SERVE_RUN, "paused"),
+        PI_NOTIFY_SECRETS_DIR: path.join(SERVE_RUN, "secrets"),
+        PI_NOTIFY_CARDS_DIR: path.join(SERVE_RUN, "cards"),
+        PI_NOTIFY_TUNNEL: path.join(SERVE_RUN, "tunnel.json"),
+        PI_NOTIFY_TL: path.join(SERVE_RUN, "timeline.json"),
+        PI_NOTIFY_TL_INDEX: path.join(SERVE_RUN, "timeline-index.json"),
         PI_NOTIFY_WEB_PORT: String(PORT),
         PN_T_PASS: "test-password",
       },

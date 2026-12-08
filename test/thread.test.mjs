@@ -1,5 +1,6 @@
 // Threads on a card: reply #1 answers, replies #2+ APPEND, "#close"/Close button ends it.
 // ALL in a sandbox (PI_NOTIFY_* set BEFORE importing the project modules).
+isolateStore(); // start from nothing: no production path may leak in
 process.env.PI_NOTIFY_INBOX = "/tmp/pn-thread-inbox.json";
 process.env.PI_NOTIFY_STATE = "/tmp/pn-thread-state.json";
 process.env.PI_NOTIFY_RUN_ROOT = "/tmp/pn-thread";
@@ -12,7 +13,7 @@ delete process.env.PI_NOTIFY_STORE_POINTER;
 import fs from "node:fs";
 import os from "node:os";
 import http from "node:http";
-import { FIXTURE } from "./fixture.mjs";
+import { FIXTURE, isolateStore } from "./fixture.mjs";
 
 const SB = process.env.PI_NOTIFY_RUN_ROOT;
 fs.rmSync(SB, { recursive: true, force: true });

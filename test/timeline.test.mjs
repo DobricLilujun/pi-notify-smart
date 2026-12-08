@@ -1,5 +1,6 @@
 // Timeline: Pi session JSONL -> one card per turn, grouped per session/project, with branch lanes.
 // Sandbox: PI_NOTIFY_* + PI_NOTIFY_SESSIONS_DIR are set BEFORE importing the project modules.
+isolateStore(); // start from nothing: no production path may leak in
 process.env.PI_NOTIFY_RUN_ROOT = "/tmp/pn-tl";
 process.env.PI_NOTIFY_TL = "/tmp/pn-tl/timeline.json";
 process.env.PI_NOTIFY_TL_INDEX = "/tmp/pn-tl/timeline-index.json";
@@ -14,7 +15,7 @@ delete process.env.PI_NOTIFY_STORE_POINTER;
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
-import { FIXTURE } from "./fixture.mjs";
+import { FIXTURE, isolateStore } from "./fixture.mjs";
 
 const SB = process.env.PI_NOTIFY_RUN_ROOT;
 const SD = process.env.PI_NOTIFY_SESSIONS_DIR;

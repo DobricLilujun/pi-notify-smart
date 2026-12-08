@@ -1,5 +1,6 @@
 // /pi-notify-smart setup: the guided configuration entered FROM the slash command.
 // Sandbox only, and email.enabled=false so nothing is ever sent.
+isolateStore(); // start from nothing: no production path may leak in
 process.env.PI_NOTIFY_CONFIG = "/tmp/pn-setup/config.json";
 process.env.PI_NOTIFY_RUN_ROOT = "/tmp/pn-setup";
 process.env.PI_NOTIFY_SECRETS_DIR = "/tmp/pn-setup/secrets";
@@ -14,6 +15,7 @@ delete process.env.PI_NOTIFY_SETUP_QUIET;
 import fs from "node:fs";
 import path from "node:path";
 import os from "node:os";
+import { isolateStore } from "./fixture.mjs";
 
 const SB = process.env.PI_NOTIFY_RUN_ROOT;
 fs.rmSync(SB, { recursive: true, force: true });

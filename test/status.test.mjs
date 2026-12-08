@@ -5,9 +5,10 @@ import fs from "node:fs";
 import path from "node:path";
 import http from "node:http";
 import { execFileSync } from "node:child_process";
+import { isolateStore } from "./fixture.mjs";
 
 const SB = fs.mkdtempSync(path.join(os.tmpdir(), "pn-status-"));
-process.env.PI_NOTIFY_NO_STORE_POINTER = "1";
+isolateStore(); // start from nothing: no production path may leak in
 process.env.PI_NOTIFY_CONFIG = path.join(SB, "config.json");
 process.env.PI_NOTIFY_INBOX = path.join(SB, "inbox.json");
 process.env.PI_NOTIFY_STATE = path.join(SB, "state.json");
@@ -171,7 +172,9 @@ const mockSend = async (msg, _c, route) => {
   return { channel: "email", ok: true, messageId: `<prog-${sent.length}@local>` };
 };
 
-const t0 = 1_760_000_000_000;
+// a realistic recent base: the store drops entries older than a day, and a test seeded in 2025
+// would have its closed beats pruned for the wrong reason
+const t0 = Date.now() - 6 * 60 * MIN;
 updateBeat({
   sessionId: "sid-run",
   project: "demo",
@@ -294,7 +297,8 @@ const hSess = resolveHalted(haltedCfg, "fastfail", "sid-halt-muted");
 t(hSess.enabled === false && hSess.source === "session", "session level can mute halted alerts without touching project/global", JSON.stringify(hSess));
 
 // Reset beats in state.json so halted assertions observe only Stage D turns
-saveState({ sent: [], beats: {} });
+// (a plain empty object would MERGE: "replace" is how a writer says "this key is authoritative")
+saveState({ sent: [], beats: {} }, { replace: ["sent", "beats"] });
 const haltedSent = [];
 const mockHaltedSend = async (msg, _c, route) => {
   haltedSent.push({ msg, route });
@@ -693,6 +697,71 @@ console.log("\n== status-card switches: one door, per-level resolution ==");
   t(resolveImages(loadConfig(), "proj-sw", null).maxImages === 1, "resolveImages reads the project rule back");
   const rLevel = setNotifyPref(CFGF, "planet", null, "ack", {});
   t(!rLevel.ok, "an unknown level is refused");
+}
+
+// Regression (the bug seen in production): state.json is written by the reply server AND by one
+// short-lived cli.mjs per Pi session. A full-snapshot save used to erase the other writer, which
+// deleted the "this turn was already alerted" marker -> a red Interrupted card every 60 seconds.
+console.log("\n== state.json: several writers at once ==");
+{
+  const { execFile } = await import("node:child_process");
+  const { promisify } = await import("node:util");
+  const run = promisify(execFile);
+  const beat = async (args) => { await run(process.execPath, [CLI, "beat", ...args], { env: process.env }); };
+
+  // 1) two processes, two different sessions: both beats must survive
+  const snap = loadState();
+  await Promise.all([
+    beat(["--session", "sid-race-a", "--project", "demo", "--turn", "t-race", "--step", "bash: long job"]),
+    beat(["--session", "sid-race-b", "--project", "demo", "--turn", "t-race", "--step", "edit: big.sql"]),
+  ]);
+  t(!!loadState().beats["sid-race-a"] && !!loadState().beats["sid-race-b"], "two concurrent writers each keep their own beat");
+  saveState(snap); // the stale full snapshot, exactly what the scan used to write back
+  const afterStale = loadState();
+  t(!!afterStale.beats["sid-race-a"] && !!afterStale.beats["sid-race-b"], "saving an OLD snapshot no longer erases the other writers", JSON.stringify(Object.keys(afterStale.beats).filter((k) => k.startsWith("sid-race"))));
+
+  // 2) marker written by the scan + heartbeat written by the session: both must be kept
+  const nowR = Date.now();
+  updateBeat({ sessionId: "sid-mark", project: "demo", turnId: "t-mark", start: true, step: "bash: sleep 300", now: nowR });
+  const scanSnap = loadState(); // the scan read the state, then it sends an email (seconds)
+  await beat(["--session", "sid-mark", "--project", "demo", "--turn", "t-mark", "--step", "bash: still running"]);
+  scanSnap.beats["sid-mark"].haltedSentTurnId = "t-mark";
+  saveState(scanSnap);
+  const mk = loadState().beats["sid-mark"];
+  t(mk.haltedSentTurnId === "t-mark", "the alerted marker survives a concurrent heartbeat write", JSON.stringify({ marker: mk.haltedSentTurnId, step: mk.step }));
+  t(mk.running === true && mk.step === "bash: still running", "the fresher heartbeat still wins for the live fields", JSON.stringify({ running: mk.running, step: mk.step }));
+  const quiet = await runHaltedScan({ now: nowR + 30 * MIN, send: mockHaltedSend, cfg: haltedCfg });
+  t(!quiet.sent.some((s) => s.sessionId === "sid-mark"), "the scan stays quiet for a turn already marked", JSON.stringify(quiet.sent.map((s) => s.sessionId)));
+
+  // 3) a turn closed by another process must not be resurrected by an older snapshot
+  updateBeat({ sessionId: "sid-end", project: "demo", turnId: "t-end", start: true, step: "bash: job", now: Date.now() });
+  const beforeEnd = loadState();
+  await beat(["--session", "sid-end", "--project", "demo", "--turn", "t-end", "--end"]);
+  beforeEnd.beats["sid-end"].step = "stale step";
+  saveState(beforeEnd);
+  const ended = loadState().beats["sid-end"];
+  t(ended.running === false && ended.closedNormally === true, "--end from another process is not undone by an older snapshot", JSON.stringify({ running: ended.running, closed: ended.closedNormally }));
+
+  // 4) the other shared keys: watermark + quota
+  saveState({ imapCursor: { "box:1": 100 } });
+  saveState({ imapCursor: { "box:1": 90 } });
+  t(loadState().imapCursor["box:1"] === 100, "the IMAP watermark never goes backwards (no re-reading old mail)");
+  const T = Date.now();
+  saveState({ sent: [{ ts: T - 5000, channel: "email", code: 200 }] }, { replace: ["sent"] });
+  saveState({ sent: [{ ts: T - 4000, channel: "sms", code: 200 }] });
+  t(loadState().sent.length === 2, "quota records from two writers both survive", JSON.stringify(loadState().sent));
+  saveState({ sent: [{ ts: T - 4000, channel: "sms", code: 200 }] });
+  t(loadState().sent.length === 2, "the same record written twice is not counted twice", JSON.stringify(loadState().sent));
+  saveState({ sent: [{ ts: T - 30 * 24 * 3600_000, channel: "email", code: 200 }] });
+  t(loadState().sent.length === 2, "a record older than a day is dropped: the file stays bounded", JSON.stringify(loadState().sent));
+
+  // the same bound for beats, plus the resurrection guard: a beat closed minutes ago is still
+  // known, so a late event cannot turn it back into a live turn
+  saveState({ beats: { "sid-ancient": { turnId: "old", at: T - 3 * 24 * 3600_000, running: false, closedNormally: true } } });
+  t(!loadState().beats["sid-ancient"], "a beat closed more than a day ago is dropped (bounded file)");
+  updateBeat({ sessionId: "sid-live", project: "demo", turnId: "t-live", start: true, step: "bash: work", now: T });
+  updateBeat({ sessionId: "sid-live", project: "demo", turnId: "t-live", end: true, now: T - 60_000 });
+  t(!!loadState().beats["sid-live"], "a beat closed a minute ago is still known", JSON.stringify(loadState().beats["sid-live"] || null));
 }
 
 // SMS credentials as a REFERENCE (file:/env:), never clear text in config.json:

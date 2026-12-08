@@ -7,12 +7,14 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
-import { seedConfig } from "./fixture.mjs";
+import { seedConfig, isolateStore } from "./fixture.mjs";
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const SB = fs.mkdtempSync(path.join(os.tmpdir(), "pn-paths-"));
 const CFG = seedConfig(SB);
 const PORT = Number(process.env.PN_TEST_PORT || 8888);
+
+isolateStore(); // start from nothing: no production path may leak in
 
 const ENV = {
   ...process.env,

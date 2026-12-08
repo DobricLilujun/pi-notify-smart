@@ -2,6 +2,21 @@
 
 ## 1.4.1 - releases come from GitHub Actions, and the suite no longer needs a laptop
 
+- **`state.json` had no write discipline, and it was spamming you.** The reply server (reminder /
+  Ongoing / Interrupted scans) and one short-lived `cli.mjs` per Pi session (heartbeat) both did a
+  read-modify-write of the whole file. The scan saved the snapshot it had loaded *before* its SMTP
+  send, erasing the heartbeat writes - including its own "this turn was already alerted" marker -
+  so the same red **Interrupted** card was re-sent every 60 s (seen in production: the same
+  `turnId` alerted for minutes on end). Writes are now serialized behind a bounded lock file with
+  stale-lock takeover, merged per key on write (beats by freshest heartbeat, `sent` union,
+  IMAP cursor = highest uid, live sessions = newest report), and written atomically (tmp + rename).
+  The scans patch a single beat from a fresh read instead of saving an old snapshot. +11 tests,
+  including two real subprocess writers.
+- **Test suites were not hermetic**: they overrode only some `PI_NOTIFY_*` keys, so the rest fell
+  back to *this machine's* store (pausing production for one minute broke `test/cards.test.mjs`).
+  Every suite now starts from an empty env (`isolateStore()`) with its own paths; `test/serve`
+  passes them explicitly.
+
 - **Trusted publishing (`.github/workflows/publish.yml`)**: pushing a tag `v1.4.1` publishes
   `pi-notify-smart@1.4.1` to npm through OIDC - no npm token on any machine, provenance
   generated automatically. The job pins npm >= 11.5.1, checks the tag against

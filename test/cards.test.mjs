@@ -8,6 +8,7 @@
 import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
+import { isolateStore } from "./fixture.mjs";
 
 const SB = fs.mkdtempSync(path.join(os.tmpdir(), "pn-cards-"));
 const INBOX = path.join(SB, "inbox.json");
@@ -19,6 +20,7 @@ fs.writeFileSync(path.join(PI_DIR, "models.json"), JSON.stringify({ providers: {
 process.env.PI_CONFIG_DIR = PI_DIR;
 // the LLM last-resort fallback spawns `pi --print`; point it at a missing binary so the sandbox never boots a real Pi
 process.env.PI_BIN = path.join(SB, "no-pi");
+isolateStore(); // start from nothing: no production path may leak in
 process.env.PI_NOTIFY_INBOX = INBOX;
 process.env.PI_NOTIFY_STATE = path.join(SB, "state.json");
 process.env.PI_NOTIFY_RUN_ROOT = SB;

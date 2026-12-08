@@ -4,7 +4,8 @@ import os from "node:os";
 import fs from "node:fs";
 import path from "node:path";
 const SB = fs.mkdtempSync(path.join(os.tmpdir(), "pn-reply-"));
-process.env.PI_NOTIFY_NO_STORE_POINTER = "1";
+import { isolateStore } from "./fixture.mjs";
+isolateStore(); // start from nothing: no production path may leak in
 process.env.PI_NOTIFY_CONFIG = path.join(SB, "config.json");
 process.env.PI_NOTIFY_INBOX = path.join(SB, "inbox.json");
 process.env.PI_NOTIFY_STATE = path.join(SB, "state.json");
