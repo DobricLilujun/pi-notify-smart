@@ -89,7 +89,7 @@ jobs:
         run: |
           pkg="$(node -p "require('./package.json').version")"
           for i in 1 2 3 4 5 6; do
-            if node -e "require('child_process').execSync('npm view pi-notify-smart@'"'"'$pkg'"'"' version',{stdio:'inherit'})"; then
+            if npm view "pi-notify-smart@$pkg" version; then
               echo "pi-notify-smart@$pkg is live"; exit 0
             fi
             sleep 10
