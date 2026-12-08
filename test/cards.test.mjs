@@ -308,6 +308,51 @@ t(
   t(linkCardHtml.includes("Open Reply Card") && linkCardHtml.includes("http://example.local:8790/q/abc?t=xyz"), "L: email card shows prominent Open Reply Card button");
 }
 
+// --- Stage M: Markdown rendering in email cards (tables, code blocks, lists, links, XSS-safe) ---
+{
+  const mdSample = [
+    "## Summary",
+    "",
+    "| Check | Status | Count |",
+    "| :--- | :---: | ---: |",
+    "| Unit tests | **PASS** | `496` |",
+    "| Audit | *ok* | 54 |",
+    "",
+    "- First item with [docs](https://example.com) and [bad](javascript:alert(1))",
+    "- Raw `<script>alert(1)</script>` must stay escaped",
+    "",
+    "```js",
+    "const x = 1 < 2;",
+    "```",
+  ].join("\n");
+  const mdCardHtml = htmlCard(
+    { kind: "done", project: "demo", needs_human: false, urgency: "low", time: "now", result: mdSample, output: mdSample },
+    cfgNow,
+  );
+  t(
+    mdCardHtml.includes("<table") &&
+      mdCardHtml.includes("<th ") &&
+      mdCardHtml.includes("Unit tests") &&
+      mdCardHtml.includes("<strong>PASS</strong>") &&
+      mdCardHtml.includes("text-align:center") &&
+      mdCardHtml.includes("text-align:right"),
+    "M: Markdown table renders as styled HTML table with column alignments",
+  );
+  t(
+    mdCardHtml.includes("<pre ") &&
+      mdCardHtml.includes("const x = 1 &lt; 2;") &&
+      mdCardHtml.includes("<ul ") &&
+      mdCardHtml.includes('href="https://example.com"'),
+    "M: fenced code block, bullet list, and https link render cleanly",
+  );
+  t(
+    !mdCardHtml.includes("<script>") &&
+      mdCardHtml.includes("&lt;script&gt;alert(1)&lt;/script&gt;") &&
+      !mdCardHtml.includes('href="javascript:'),
+    "M: raw HTML and javascript: links are safely escaped/blocked",
+  );
+}
+
 fs.rmSync(SB, { recursive: true, force: true });
 console.log(`\n== ${ok} ok / ${fail} FAIL ==`);
 process.exit(fail ? 1 : 0);

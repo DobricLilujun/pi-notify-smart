@@ -1,5 +1,11 @@
 # Changelog pi-notify-smart
 
+## 1.4.3 - Markdown rendering in email & web cards (tables, code blocks, lists, links)
+
+- **Rich Markdown rendering (`lib/markdown.mjs`)**: model outputs in email cards (`lib/card.mjs`) and web reply cards (`lib/webserver.mjs`) now render GFM tables (with header shading, zebra rows, borders, and column alignment), fenced code blocks, inline code, headings, bullet/numbered lists, blockquotes, bold/italic, and clickable `http(s)`/`mailto:` links — all with email-safe inline CSS and zero external dependencies.
+- **XSS-safe**: raw HTML is always escaped and `javascript:` links are blocked.
+- **Automated GitHub Releases**: `.github/workflows/publish.yml` now creates/updates the GitHub Release from `CHANGELOG.md` automatically after npm Trusted Publishing succeeds.
+
 ## 1.4.2 - cleaner README, 4-column card gallery, visual workflow diagram & sans-serif email font fix
 
 - **README overhaul**: simplified layout with a visual `How it works` flow diagram (`docs/img/how-it-works.png`), a 4-column side-by-side card gallery (`Action Needed`, `Reply Card`, `Got it — Working!`, `Task Done`), and a compact 10-row `/pi-notify-smart` command cheatsheet.
