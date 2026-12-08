@@ -184,6 +184,14 @@ const HELP = [
 export default function (pi) {
   // ---- state STRICTLY local to this session ----
   let run = null;
+  // pulse for a turn that runs ONE long tool (a 10-minute build emits no tool_call in between):
+  // without it the store reads the silence as "the agent died" and sends a red Interrupted card.
+  // 60s stays far below the 4-minute stale threshold; fire-and-forget like every other beat.
+  let beatPulse = null;
+  const stopBeatPulse = () => {
+    if (beatPulse) clearInterval(beatPulse);
+    beatPulse = null;
+  };
   let cwd = null;
   let sid = null;
   let notifyState = null; // cache of the effective routing {notify, scope, receivers}
@@ -325,6 +333,7 @@ export default function (pi) {
   pi.on("session_before_switch", async (_e, ctx) => remember(ctx));
   pi.on("session_shutdown", async () => {
     statusBar.dispose();
+    stopBeatPulse();
     if (run?.turnId) {
       fireBeat(["--turn", run.turnId, "--end"]);
       run = null;
@@ -341,6 +350,12 @@ export default function (pi) {
       lastInjectedReply = null;
     }
     fireBeat(beatArgs);
+    stopBeatPulse();
+    beatPulse = setInterval(() => {
+      if (!run?.turnId) return;
+      fireBeat(["--turn", run.turnId, "--step", run.lastStepText || "working"]);
+    }, 60_000);
+    beatPulse.unref?.();
   });
   // A direct human reply IN the session makes the pending card(s) stale: close them
   // (they stop blocking notifications AND can no longer be answered by email).
@@ -367,7 +382,8 @@ export default function (pi) {
       if (run.turnId && (nowMs - (run.lastBeatAt || 0) >= 5_000 || toolName !== run.lastBeatTool)) {
         run.lastBeatAt = nowMs;
         run.lastBeatTool = toolName;
-        fireBeat(["--turn", run.turnId, "--step", formatToolStep(event)]);
+        run.lastStepText = formatToolStep(event);
+        fireBeat(["--turn", run.turnId, "--step", run.lastStepText]);
       }
     }
   });
@@ -457,6 +473,7 @@ export default function (pi) {
     remember(ctx);
     const r = run;
     run = null;
+    stopBeatPulse();
     // Always close the turn heartbeat on normal settlement; report explicit error if present (fire-and-forget)
     if (r?.turnId) {
       if (event?.error) fireBeat(["--turn", r.turnId, "--end", "--error", String(event.error).slice(0, 300)]);

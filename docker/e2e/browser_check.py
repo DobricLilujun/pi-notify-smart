@@ -116,10 +116,20 @@ with sync_playwright() as p:
     pg = b.new_page(viewport={"width": 1400, "height": 950})
 
     print("== browser: pi-web, a fresh session ==")
-    pg.goto(PIWEB, wait_until="domcontentloaded", timeout=60000)
-    pg.wait_for_selector('button[title^="New session"]', timeout=60000)
+    # the container has to boot pi-web AND the SPA; on a busy host 60s is not enough (observed:
+    # the very first wait_for_selector timed out while the machine was running the other suites)
+    for attempt in range(4):
+        try:
+            pg.goto(PIWEB, wait_until="domcontentloaded", timeout=60000)
+            pg.wait_for_selector('button[title^="New session"]', timeout=90000)
+            break
+        except Exception as e:
+            if attempt == 3:
+                raise
+            print(f"  (pi-web UI not ready yet: {type(e).__name__}, retrying)")
+            time.sleep(5)
     pg.click('button[title^="New session"]')
-    pg.wait_for_selector("textarea.chat-input-textarea", timeout=60000)
+    pg.wait_for_selector("textarea.chat-input-textarea", timeout=90000)
     time.sleep(3)
     ta = pg.locator("textarea.chat-input-textarea")
     res("pi-web session is up", ta.count() == 1, ta.count())

@@ -187,11 +187,22 @@ updateBeat({ sessionId: "sid-run", project: "demo", turnId: "t-run-1", step: "re
 updateBeat({ sessionId: "sid-run", project: "demo", turnId: "t-run-1", step: "edit: lib/core.mjs", now: t0 + 3 * MIN });
 updateBeat({ sessionId: "sid-run", project: "demo", turnId: "t-run-1", step: "bash: node test/status.test.mjs", now: t0 + 6 * MIN });
 
+// The extension pulses a running turn every 60s (the beat timer in pi-notify-auto): a long single
+// tool emits no tool_call in between, and a SILENT beat is the Interrupted card's business, never
+// the Ongoing card's. The fixtures pulse the same way the extension does.
+function pulseRunning(now) {
+  for (const [sid, b] of Object.entries(loadState().beats || {})) {
+    if (b?.running) updateBeat({ sessionId: sid, project: b.project, turnId: b.turnId, step: b.step || "working", now });
+  }
+}
+
 // Before firstMin (8m): 0 cards sent
+pulseRunning(t0 + 7 * MIN);
 const rBeforeFirst = await runProgressScan({ now: t0 + 7 * MIN, send: mockSend, cfg: testCfg });
 t(rBeforeFirst.sent.length === 0 && sent.length === 0, "first delay respected: nothing sent at 7m (< 8m)", JSON.stringify(rBeforeFirst));
 
 // At firstMin (8m): 1st progress card sent
+pulseRunning(t0 + 8 * MIN);
 const rFirst = await runProgressScan({ now: t0 + 8 * MIN, send: mockSend, cfg: testCfg });
 t(rFirst.sent.length === 1 && rFirst.sent[0].ok && sent.length === 1, "first progress card sent at 8m", JSON.stringify(rFirst));
 const firstHtml = sent[0]?.msg?.html || "";
@@ -211,23 +222,29 @@ t(
 );
 
 // Cadence respected: before everyMin (20m after 8m = 28m) -> nothing sent
+pulseRunning(t0 + 27 * MIN);
 const rTooSoon = await runProgressScan({ now: t0 + 27 * MIN, send: mockSend, cfg: testCfg });
 t(rTooSoon.sent.length === 0 && sent.length === 1, "cadence respected: nothing sent 19m after first card (< 20m)", JSON.stringify(rTooSoon));
 
 // At 28m (20m after 8m): 2nd card sent
+pulseRunning(t0 + 28 * MIN);
 const rSecond = await runProgressScan({ now: t0 + 28 * MIN, send: mockSend, cfg: testCfg });
 t(rSecond.sent.length === 1 && sent.length === 2, "2nd progress card sent after 20m cadence (at 28m)", JSON.stringify(rSecond));
 
 // At 48m: 3rd card sent
+pulseRunning(t0 + 48 * MIN);
 const rThird = await runProgressScan({ now: t0 + 48 * MIN, send: mockSend, cfg: testCfg });
 t(rThird.sent.length === 1 && sent.length === 3, "3rd progress card sent at 48m", JSON.stringify(rThird));
 
 // At 68m: 4th card sent (hits maxCards = 4)
+pulseRunning(t0 + 68 * MIN);
 const rFourth = await runProgressScan({ now: t0 + 68 * MIN, send: mockSend, cfg: testCfg });
 t(rFourth.sent.length === 1 && sent.length === 4, "4th progress card sent at 68m (reaches maxCards=4)", JSON.stringify(rFourth));
 
 // maxCards respected: at 88m and 120m -> 0 cards sent
+pulseRunning(t0 + 88 * MIN);
 const rOver1 = await runProgressScan({ now: t0 + 88 * MIN, send: mockSend, cfg: testCfg });
+pulseRunning(t0 + 120 * MIN);
 const rOver2 = await runProgressScan({ now: t0 + 120 * MIN, send: mockSend, cfg: testCfg });
 t(
   rOver1.sent.length === 0 && rOver2.sent.length === 0 && sent.length === 4,
@@ -239,7 +256,9 @@ t(
 const sentBeforeClose = sent.length;
 updateBeat({ sessionId: "sid-closed", project: "demo", turnId: "t-close-1", start: true, step: "read: a.mjs", now: t0 });
 updateBeat({ sessionId: "sid-closed", project: "demo", turnId: "t-close-1", end: true, now: t0 + 2 * MIN });
+pulseRunning(t0 + 10 * MIN);
 const rAfterClose1 = await runProgressScan({ now: t0 + 10 * MIN, send: mockSend, cfg: testCfg });
+pulseRunning(t0 + 40 * MIN);
 const rAfterClose2 = await runProgressScan({ now: t0 + 40 * MIN, send: mockSend, cfg: testCfg });
 t(
   rAfterClose1.sent.length === 0 && rAfterClose2.sent.length === 0 && sent.length === sentBeforeClose,
@@ -249,19 +268,23 @@ t(
 
 // Closing mid-turn stops further progress cards immediately
 updateBeat({ sessionId: "sid-mid", project: "demo", turnId: "t-mid-1", start: true, step: "bash: build", now: t0 });
+pulseRunning(t0 + 9 * MIN);
 const rMid1 = await runProgressScan({ now: t0 + 9 * MIN, send: mockSend, cfg: testCfg });
 t(rMid1.sent.length === 1, "mid-turn running session sends 1st progress card at 9m");
 updateBeat({ sessionId: "sid-mid", project: "demo", turnId: "t-mid-1", end: true, now: t0 + 12 * MIN });
+pulseRunning(t0 + 35 * MIN);
 const rMid2 = await runProgressScan({ now: t0 + 35 * MIN, send: mockSend, cfg: testCfg });
 t(rMid2.sent.length === 0, "closing mid-turn stops further progress cards immediately");
 
 // 5) Session mute and pause suppress progress cards
 updateBeat({ sessionId: "sid-muted", project: "custom", turnId: "t-mute-1", start: true, step: "bash: work", now: t0 });
+pulseRunning(t0 + 15 * MIN);
 const rMuted = await runProgressScan({ now: t0 + 15 * MIN, send: mockSend, cfg: testCfg });
 t(rMuted.sent.length === 0, "session-level progress mute suppresses cards for that session");
 
 updateBeat({ sessionId: "sid-pause", project: "demo", turnId: "t-pause-1", start: true, step: "bash: work", now: t0 });
 fs.writeFileSync(PAUSE_PATH, new Date().toISOString());
+pulseRunning(t0 + 15 * MIN);
 const rPaused = await runProgressScan({ now: t0 + 15 * MIN, send: mockSend, cfg: testCfg });
 fs.rmSync(PAUSE_PATH, { force: true });
 t(rPaused.sent.length === 0 && rPaused.skipped === "paused", "paused store suppresses progress cards", JSON.stringify(rPaused));
@@ -350,6 +373,8 @@ t(
 
 // A fresh turnId on the same session can produce its own halted card if it also stalls
 updateBeat({ sessionId: "sid-stale", project: "demo", turnId: "t-stale-2", start: true, step: "bash: reindex", now: t0 + 40 * MIN });
+// the server sees the turn while it runs (that is what makes later silence meaningful)
+await runHaltedScan({ now: t0 + 41 * MIN, send: mockHaltedSend, cfg: haltedCfg });
 const hNewTurn = await runHaltedScan({ now: t0 + 45 * MIN, send: mockHaltedSend, cfg: haltedCfg });
 t(
   hNewTurn.sent.length === 1 && hNewTurn.sent[0].turnId === "t-stale-2" && haltedSent.length === 2,
@@ -437,6 +462,7 @@ t(
 
 // 10) Session-level halted mute and paused store suppress halted cards
 updateBeat({ sessionId: "sid-halt-muted", project: "fastfail", turnId: "t-hmute-1", start: true, step: "bash: work", now: t0 });
+await runHaltedScan({ now: t0 + 1 * MIN, send: mockHaltedSend, cfg: haltedCfg }); // witness its pulse
 const hMuted = await runHaltedScan({ now: t0 + 10 * MIN, send: mockHaltedSend, cfg: haltedCfg });
 t(hMuted.sent.length === 0, "session-level halted mute suppresses halted alerts for that session", JSON.stringify(hMuted));
 
@@ -445,6 +471,41 @@ fs.writeFileSync(PAUSE_PATH, new Date().toISOString());
 const hPaused = await runHaltedScan({ now: t0 + 10 * MIN, send: mockHaltedSend, cfg: haltedCfg });
 fs.rmSync(PAUSE_PATH, { force: true });
 t(hPaused.sent.length === 0 && hPaused.skipped === "paused", "paused store suppresses halted alerts", JSON.stringify(hPaused));
+
+// 10b) A beat this process never watched running is left alone: a pi-web restart used to declare
+// every leftover running beat "Interrupted" and then "Ongoing" - two cards about a session that
+// ended hours ago. Silence only means something after a pulse.
+{
+  const orphanAt = Date.now() - 30 * MIN;
+  saveState({
+    beats: {
+      "sid-orphan": { turnId: "t-orphan", startedAt: orphanAt, at: orphanAt, step: "bash: old job", project: "demo", running: true, closedNormally: false, progressSent: 0, lastProgressAt: null, haltedSentTurnId: null, error: null },
+    },
+  });
+  const o1 = await runHaltedScan({ now: Date.now(), send: mockHaltedSend, cfg: haltedCfg });
+  const o2 = await runHaltedScan({ now: Date.now(), send: mockHaltedSend, cfg: haltedCfg });
+  const p1 = await runProgressScan({ now: Date.now(), send: mockSend, cfg: testCfg });
+  t(
+    !o1.sent.some((x) => x.sessionId === "sid-orphan") && !o2.sent.some((x) => x.sessionId === "sid-orphan"),
+    "an orphan beat this process never saw running never produces an Interrupted card",
+    JSON.stringify([o1.sent.map((x) => x.sessionId), o2.sent.map((x) => x.sessionId)]),
+  );
+  t(!p1.sent.some((x) => x.sessionId === "sid-orphan"), "nor an Ongoing card", JSON.stringify(p1.sent.map((x) => x.sessionId)));
+  updateBeat({ sessionId: "sid-orphan", project: "demo", turnId: "t-orphan", step: "bash: alive again", now: Date.now() });
+  await runHaltedScan({ now: Date.now(), send: mockHaltedSend, cfg: haltedCfg }); // the pulse is seen now
+  const o3 = await runHaltedScan({ now: Date.now() + 30 * MIN, send: mockHaltedSend, cfg: haltedCfg });
+  t(
+    o3.sent.some((x) => x.sessionId === "sid-orphan" && x.reason === "stale"),
+    "once its pulse has been seen, going silent IS reported",
+    JSON.stringify(o3.sent.map((x) => [x.sessionId, x.reason])),
+  );
+  // and the reason this design works at all: the extension keeps a running turn's pulse alive
+  const extSrc = fs.readFileSync(new URL("../extensions/pi-notify-auto.mjs", import.meta.url), "utf8");
+  t(
+    /setInterval\(\s*\(\)\s*=>\s*\{[\s\S]{0,200}fireBeat\(\["--turn", run\.turnId/.test(extSrc) && /, 60_000\)/.test(extSrc),
+    "the extension pulses a running turn every 60s (a long single tool must not look like death)",
+  );
+}
 
 // 11) Pi Web native compact status bar (lib/statusbar.mjs)
 const hasBarePiNotify = (s) => typeof s === "string" && /pi-notify(?!-smart)/.test(s);
