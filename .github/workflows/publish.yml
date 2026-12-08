@@ -36,6 +36,11 @@ jobs:
     # with required reviewers it is also the human gate before anything reaches npm
     environment: npm-publish
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+      actions: read
+      attestations: write
     steps:
       - uses: actions/checkout@v7
 
@@ -95,3 +100,35 @@ jobs:
             sleep 15
           done
           echo "pi-notify-smart@$pkg accepted (HTTP 202) and still processing on npm CDN"; exit 0
+
+  github-release:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: extract release notes from CHANGELOG.md
+        run: |
+          node -e '
+            const fs = require("fs");
+            const ver = process.env.GITHUB_REF_NAME.replace(/^v/, "");
+            const md = fs.readFileSync("CHANGELOG.md", "utf8");
+            const sections = md.split(/\n(?=##\s+)/);
+            const sec = sections.find((s) => new RegExp(`^##\\s+${ver.replace(/\./g, "\\.")}\\b`).test(s.trimStart()));
+            const body = sec ? sec.replace(/^##\s+[^\n]*\n+/, "").trim() : `Release pi-notify-smart v${ver}.`;
+            const footer = `\n\n---\n- **npm:** https://www.npmjs.com/package/pi-notify-smart/v/${ver}\n- **Install:** \`pi install npm:pi-notify-smart@${ver}\`\n`;
+            fs.writeFileSync("/tmp/release-notes.md", body + footer);
+          '
+
+      - name: create or update GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="${GITHUB_REF_NAME}"
+          if gh release view "$tag" >/dev/null 2>&1; then
+            gh release edit "$tag" --title "pi-notify-smart $tag" --notes-file /tmp/release-notes.md --latest
+          else
+            gh release create "$tag" --title "pi-notify-smart $tag" --notes-file /tmp/release-notes.md --latest
+          fi
