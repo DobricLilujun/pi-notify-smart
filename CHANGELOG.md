@@ -1,5 +1,11 @@
 # Changelog pi-notify-smart
 
+## 1.4.2 - cleaner README, 4-column card gallery, visual workflow diagram & sans-serif email font fix
+
+- **README overhaul**: simplified layout with a visual `How it works` flow diagram (`docs/img/how-it-works.png`), a 4-column side-by-side card gallery (`Action Needed`, `Reply Card`, `Got it — Working!`, `Task Done`), and a compact 10-row `/pi-notify-smart` command cheatsheet.
+- **Email font fix (`lib/card.mjs`)**: convert double quotes in `card.font` to single quotes inside the inline `style="..."` attribute so email clients render clean sans-serif instead of falling back to serif.
+- **CI release workflow**: fixed shell quoting in the post-publish npm registry verification step.
+
 ## 1.4.1 - releases come from GitHub Actions, and the suite no longer needs a laptop
 
 - **Default reminder cadence is now every 3 hours (`intervalMin: 180`, 5 emails = 15h), and cards stay replyable for 2 days (`ttlMinutes: 2880`).** Exhausting all reminders stops nagging without closing the card: replies still work until you reply directly inside Pi / Pi Web or the 2-day safety TTL expires.
