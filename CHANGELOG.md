@@ -1,5 +1,11 @@
 # Changelog pi-notify-smart
 
+## 1.4.4 - Crash-safe persistence & automatic card/reply recovery
+
+- **Crash-safe `inbox.json` persistence (`lib/inbox.mjs`)**: writes now use atomic temp-file + rename and maintain a valid `inbox.json.bak` snapshot. If Pi or the server crashes mid-write and truncates `inbox.json`, reads automatically recover from `inbox.json.bak`.
+- **Automatic recovery on `session_start` (`extensions/pi-notify-auto.mjs`)**: reopening a session after a Pi crash automatically restores the live Pi Web status bar for any open card, delivers unclaimed replies, and notifies you if another crashed session in the same project still has live cards or replies.
+- **`/pi-notify-smart recover [adopt]` & `cli.mjs recover`**: inspect open cards, unclaimed replies, and interrupted turns; run `/pi-notify-smart recover adopt` in a fresh session to claim still-open cards and pending replies from a crashed session in the same project.
+
 ## 1.4.3 - Markdown rendering in email & web cards (tables, code blocks, lists, links)
 
 - **Rich Markdown rendering (`lib/markdown.mjs`)**: model outputs in email cards (`lib/card.mjs`) and web reply cards (`lib/webserver.mjs`) now render GFM tables (with header shading, zebra rows, borders, and column alignment), fenced code blocks, inline code, headings, bullet/numbered lists, blockquotes, bold/italic, and clickable `http(s)`/`mailto:` links — all with email-safe inline CSS and zero external dependencies.

@@ -55,7 +55,7 @@ fs.writeFileSync(
 process.env.PI_NOTIFY_CONFIG = CFG_PATH;
 
 const { runNotify, runReminders } = await import("../lib/core.mjs");
-const { getQuestion, pendingQuestions, findOpenQuestion, closeOpenQuestions, closeQuestion, recordReply, updateQuestion, newQuestion } = await import("../lib/inbox.mjs");
+const { getQuestion, pendingQuestions, findOpenQuestion, closeOpenQuestions, closeQuestion, recordReply, updateQuestion, newQuestion, INBOX_PATH, recoverableState, adoptProjectCards } = await import("../lib/inbox.mjs");
 
 let ok = 0,
   fail = 0;
@@ -350,6 +350,39 @@ t(
       mdCardHtml.includes("&lt;script&gt;alert(1)&lt;/script&gt;") &&
       !mdCardHtml.includes('href="javascript:'),
     "M: raw HTML and javascript: links are safely escaped/blocked",
+  );
+}
+
+// --- Stage N: Crash persistence & recovery (atomic write + .bak fallback + session adopt) ---
+{
+  const qC = newQuestion({ project: "crash-proj", question: "Survive a crash?", sessionId: "sid-dead", kind: "decision" });
+  const rC = recordReply(qC.id, qC.token, "Resume after crash!", "email");
+  t(rC.ok, "N: reply recorded on open card before simulated crash");
+  // A subsequent write advances inbox.json.bak so it contains both qC and rC
+  updateQuestion(qC.id, { lastMailAt: Date.now() });
+  // Simulate mid-write truncation/corruption of inbox.json during a sudden crash
+  t(fs.existsSync(`${INBOX_PATH}.bak`), "N: atomic write keeps a valid inbox.json.bak backup");
+  fs.writeFileSync(INBOX_PATH, "{truncated-by-crash");
+  const recoveredQ = getQuestion(qC.id);
+  t(
+    recoveredQ && recoveredQ.id === qC.id && recoveredQ.project === "crash-proj",
+    "N: truncated/corrupted inbox.json automatically recovers from inbox.json.bak",
+    JSON.stringify(recoveredQ),
+  );
+  // Inspect recoverable state from a brand-new session in the same project
+  const recBefore = recoverableState({ sessionId: "sid-new", project: "crash-proj" });
+  t(
+    recBefore.projectCards.some((q) => q.id === qC.id) && recBefore.projectReplies.some((r) => r.questionId === qC.id),
+    "N: new session sees open card & unclaimed reply from crashed session in same project",
+    JSON.stringify({ pc: recBefore.projectCards.length, pr: recBefore.projectReplies.length }),
+  );
+  // Adopt crashed session's open cards & unclaimed replies into the new session
+  const ad = adoptProjectCards("crash-proj", "sid-new");
+  const recAfter = recoverableState({ sessionId: "sid-new", project: "crash-proj" });
+  t(
+    ad.ok && ad.cards >= 1 && ad.replies >= 1 && recAfter.ownCards.some((q) => q.id === qC.id) && recAfter.ownReplies.some((r) => r.questionId === qC.id),
+    "N: adoptProjectCards transfers open cards & pending replies to the new session",
+    JSON.stringify({ ad, ownC: recAfter.ownCards.length, ownR: recAfter.ownReplies.length }),
   );
 }
 

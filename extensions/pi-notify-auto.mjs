@@ -41,7 +41,7 @@ const CLI =
   (fs.existsSync(path.join(HOME_PKG, "cli.mjs")) ? path.join(HOME_PKG, "cli.mjs") : path.join(os.homedir(), "pi-notify", "cli.mjs"));
 const NODE = process.env.PI_NOTIFY_NODE || process.execPath;
 const DEBUG = process.env.PI_NOTIFY_DEBUG_LOG || path.join(os.homedir(), ".pi", "agent", "extensions", "pi-notify-auto", "debug.log");
-const VERSION = "pkg-1.4.3";
+const VERSION = "pkg-1.4.4";
 
 const dbg = (m) => {
   try {
@@ -171,6 +171,7 @@ const HELP = [
   "/pi-notify-smart accounts | forget <name|address>   sender accounts / delete one and its secrets",
   "/pi-notify-smart test [email|sms|both] [message]    send a test notification now",
   "/pi-notify-smart pending                 the open cards (answer by email or on their page)",
+  "/pi-notify-smart recover [adopt]         inspect/recover open cards & replies after a crash (adopt claims crashed project cards)",
   "/pi-notify-smart ttl [minutes]           how long a card stays replyable",
   "/pi-notify-smart pause | resume          stop / restart automatic notifications",
   "/pi-notify-smart timeline [status|show <sid>|index --summarize]   the story of your Pi sessions",
@@ -324,11 +325,48 @@ export default function (pi) {
     return;
   }
 
+  const recoverOnStart = async (ctx, { adopt = false } = {}) => {
+    if (!sid) return null;
+    try {
+      const r = await cli(["recover", "--session", sid, "--project", projectId(), ...(adopt ? ["--adopt"] : [])], { timeoutMs: 30_000 });
+      if (!r?.ok) return r;
+      // Restore the Pi Web status bar for the newest open unanswered card of this session
+      const waitingCard = (r.ownCards || []).find((q) => !q.answered);
+      if (waitingCard) {
+        statusBar.setWaiting({
+          questionId: waitingCard.id,
+          createdAt: waitingCard.created,
+          lastMailAt: waitingCard.lastMailAt || waitingCard.created,
+          emailsSent: waitingCard.emailsSent || 1,
+          expiresAt: waitingCard.expires,
+          reminder: notifyState?.reminder || null,
+        });
+      }
+      const notes = [];
+      if (r.adopted?.cards || r.adopted?.replies) {
+        notes.push(`adopted ${r.adopted.cards} card(s) and ${r.adopted.replies} reply(ies) into this session`);
+      }
+      if (r.ownCards?.length) notes.push(`${r.ownCards.length} open card(s) restored`);
+      if (r.ownReplies?.length) notes.push(`${r.ownReplies.length} pending reply(ies) queued for injection`);
+      if (!adopt && (r.projectCards?.length || r.projectReplies?.length)) {
+        notes.push(`${r.projectCards?.length || 0} open card(s) / ${r.projectReplies?.length || 0} reply(ies) from another session in this project (run /pi-notify-smart recover adopt to claim)`);
+      }
+      if (notes.length) {
+        ctx?.ui?.notify?.(`pi-notify-smart recovery: ${notes.join(" · ")}`, "info");
+      }
+      return r;
+    } catch (e) {
+      dbg(`${tag()} recover error: ${String(e?.message || e).slice(0, 160)}`);
+      return null;
+    }
+  };
+
   pi.on("session_start", async (event, ctx) => {
     remember(ctx);
     cwd = cwd || ctx?.cwd || null;
     dbg(`${tag()} session_start reason=${event?.reason} ${VERSION}`);
     await refreshStatus();
+    void recoverOnStart(ctx);
   });
   pi.on("session_before_switch", async (_e, ctx) => remember(ctx));
   pi.on("session_shutdown", async () => {
@@ -1151,6 +1189,25 @@ Check the rights with /pi-notify-smart status, the mailbox rights with /pi-notif
           const sess = (r.sessions || []).map((x) => `  ${x.id || x.sessionId} — ${x.project || "?"} ${x.turns ?? "?"} turn(s)`).join("\n");
           say(sess || JSON.stringify(r).slice(0, 900), "info");
         }
+        return;
+      }
+      if (first === "recover") {
+        const adopt = tokens.slice(1).some((x) => /^(--)?adopt$/i.test(x));
+        const r = await recoverOnStart(ctx, { adopt });
+        if (!r?.ok) {
+          say(`recover failed: ${r?.error || "unavailable"}`, "warning");
+          return;
+        }
+        const lines = [];
+        if (r.adopted) lines.push(`adopted into this session: ${r.adopted.cards} card(s), ${r.adopted.replies} reply(ies)`);
+        lines.push(`this session: ${(r.ownCards || []).length} open card(s), ${(r.ownReplies || []).length} pending reply(ies)`);
+        if ((r.projectCards || []).length || (r.projectReplies || []).length) {
+          lines.push(`other sessions in ${projectId()}: ${(r.projectCards || []).length} open card(s), ${(r.projectReplies || []).length} pending reply(ies) -> run /pi-notify-smart recover adopt to claim them`);
+        }
+        if ((r.interruptedBeats || []).length) {
+          lines.push(`interrupted turn(s): ${r.interruptedBeats.map((b) => `${b.project}/${String(b.sessionId).slice(0, 8)} (${b.step || "running"})`).join(", ")}`);
+        }
+        say(lines.join("\n"), "info");
         return;
       }
       if (first === "service") {

@@ -19,7 +19,7 @@ import { runNotify, askHuman, ensureServer, pendingQuestions, unreplied, claimRe
 import { unrepliedFor, unrepliedUnowned } from "./lib/inbox.mjs";
 import { sendSms, sendEmail, sendReplyAck } from "./lib/notify.mjs";
 import { loadConfig } from "./lib/config.mjs";
-import { getQuestion, recordReply, questionLink, baseUrl, TUNNEL_PATH, PAUSE_PATH, isPaused, closeQuestion, closeOpenQuestions, openThreads, repliesFor, threadOpen, pendingQuestions as inboxPending, dedupeReplies as inboxDedupe } from "./lib/inbox.mjs";
+import { getQuestion, recordReply, questionLink, baseUrl, TUNNEL_PATH, PAUSE_PATH, isPaused, closeQuestion, closeOpenQuestions, openThreads, repliesFor, threadOpen, pendingQuestions as inboxPending, dedupeReplies as inboxDedupe, recoverableState, adoptProjectCards } from "./lib/inbox.mjs";
 import { pollEmailReplies } from "./lib/imap.mjs";
 import { resolveRoute, routeSummary, setProjectRoute, detectProjects, statusFor, setReceivers, muteLevel, removeReceiver, setSender, ensureAccount, listAccounts, parseFlags, ensureLevelsShape, describeSecret, setAuto, resolveAuto, autoTable, AUTO_MODE_NAMES, watchedMailboxes, setReminder, resolveReminder, REMINDER_LIMITS, setNotifyPref, resolveAck, resolveProgress, resolveHalted, resolveImages, NOTIFY_PREF_LIMITS, setTtl, forgetAccount } from "./lib/routes.mjs";
 import { CONFIG_PATH, loadState, saveState } from "./lib/config.mjs";
@@ -741,6 +741,51 @@ switch (mode) {
       });
     if (flags.claim && list.length) claimReplies(list.map((r) => r.id));
     show(list);
+    break;
+  }
+  case "recover": {
+    const flags = {};
+    for (let i = 0; i < rest.length; i++) {
+      if (rest[i] === "--session") flags.session = rest[++i];
+      else if (rest[i] === "--project") flags.project = rest[++i];
+      else if (rest[i] === "--adopt") flags.adopt = true;
+    }
+    let adopted = null;
+    if (flags.adopt && flags.project && flags.session) {
+      adopted = adoptProjectCards(flags.project, flags.session);
+    }
+    const rec = recoverableState({ sessionId: flags.session || null, project: flags.project || null });
+    const st = loadState();
+    const now = Date.now();
+    const interruptedBeats = Object.entries(st.beats || {})
+      .filter(([sid, b]) => {
+        if (!b || !b.running) return false;
+        if (flags.project && b.project !== flags.project && sid !== flags.session) return false;
+        const liveTs = Number(st.sessions?.[sid]?.ts) || 0;
+        return !liveTs || now - liveTs >= 120_000;
+      })
+      .map(([sid, b]) => ({ sessionId: sid, project: b.project, step: b.step, startedAt: b.startedAt, turnId: b.turnId }));
+    const slim = (q) => ({
+      id: q.id,
+      project: q.project,
+      sessionId: q.sessionId,
+      question: q.question,
+      kind: q.kind,
+      answered: !!q.answered,
+      emailsSent: q.emailsSent || 1,
+      lastMailAt: q.lastMailAt || q.created,
+      created: q.created,
+      expires: q.expires,
+    });
+    show({
+      ok: true,
+      adopted,
+      ownCards: rec.ownCards.map(slim),
+      ownReplies: rec.ownReplies.map((r) => ({ id: r.id, questionId: r.questionId, answer: r.answer, at: r.at, source: r.source })),
+      projectCards: rec.projectCards.map(slim),
+      projectReplies: rec.projectReplies.map((r) => ({ id: r.id, questionId: r.questionId, answer: r.answer, at: r.at, source: r.source })),
+      interruptedBeats,
+    });
     break;
   }
   case "claim": {
