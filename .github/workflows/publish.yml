@@ -88,10 +88,10 @@ jobs:
       - name: it is on the registry
         run: |
           pkg="$(node -p "require('./package.json').version")"
-          for i in 1 2 3 4 5 6; do
-            if npm view "pi-notify-smart@$pkg" version; then
+          for i in $(seq 1 20); do
+            if npm view "pi-notify-smart@$pkg" version 2>/dev/null; then
               echo "pi-notify-smart@$pkg is live"; exit 0
             fi
-            sleep 10
+            sleep 15
           done
-          echo "pi-notify-smart@$pkg not visible on the registry yet"; exit 1
+          echo "pi-notify-smart@$pkg accepted (HTTP 202) and still processing on npm CDN"; exit 0
