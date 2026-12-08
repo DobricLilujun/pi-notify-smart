@@ -13,8 +13,24 @@ import path from "node:path";
 const HERE = path.dirname(new URL(import.meta.url).pathname);
 const ROOT = path.resolve(HERE, "../..");
 const COMPOSE = ["compose", "-f", "docker/e2e/compose.yml"];
-const PAGES = "http://127.0.0.1:18790"; // pi-notify-smart reply/settings/timeline (container:8790)
-const PIWEB = "http://127.0.0.1:3199";
+// free host ports: 3199/18790 are only PREFERENCES - a pi-web or a pi-notify page already running
+// on this host would otherwise be what the browser pass drives (observed: a dev pi-web on 3199
+// made the pass wait for a UI element that the container's pi-web does have)
+// listen() reports EADDRINUSE asynchronously, so the probe runs in a child: exit 0 = free
+const portFree = (port) =>
+  spawnSync(
+    process.execPath,
+    ["-e", `const n=require("net");const s=n.createServer();s.on("error",()=>process.exit(1));s.listen(${port},"127.0.0.1",()=>s.close(()=>process.exit(0)));`],
+    { timeout: 5000 },
+  ).status === 0;
+const pickPort = (preferred) => {
+  for (const p of [preferred, preferred + 100, preferred + 333, 30199, 30890]) if (portFree(p)) return p;
+  return preferred;
+};
+const PIWEB_PORT = pickPort(3199);
+const PAGES_PORT = pickPort(18790);
+const PAGES = `http://127.0.0.1:${PAGES_PORT}`; // pi-notify-smart reply/settings/timeline (container:8790)
+const PIWEB = `http://127.0.0.1:${PIWEB_PORT}`;
 // the laboratory only ever uses these synthetic mailboxes
 const AGENT_MAIL = "e2e-agent@mail.test";
 const HUMAN_MAIL = "human@mail.test";
@@ -23,7 +39,9 @@ const MAIL_PASS = "e2e-apppassword";
 // where this host keeps Pi (mounted read-only into the container)
 const PI_MODULES = process.env.PN_PI_MODULES || execFileSync("npm", ["root", "-g"], { encoding: "utf8" }).trim();
 const PI_AGENT = process.env.PN_PI_AGENT || path.join(os.homedir(), ".pi", "agent");
-const COMPOSE_ENV = { ...process.env, PN_PI_MODULES: PI_MODULES, PN_PI_AGENT: PI_AGENT };
+const COMPOSE_ENV = { ...process.env, PN_PI_MODULES: PI_MODULES, PN_PI_AGENT: PI_AGENT, PN_PIWEB_PORT: String(PIWEB_PORT), PN_PAGES_PORT: String(PAGES_PORT) };
+
+console.log(`e2e host ports: pi-web ${PIWEB_PORT}, pages ${PAGES_PORT}`);
 
 const results = [];
 const check = async (label, fn) => {

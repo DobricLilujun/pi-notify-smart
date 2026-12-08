@@ -42,8 +42,11 @@ services:
       PI_NOTIFY_DEBUG_LOG: /opt/e2e/ext-debug.log
       PI_NOTIFY_TL_DEBUG_LOG: /opt/e2e/timeline-ext.log
     ports:
-      - "3199:3199" # pi-web (driven by the browser pass)
-      - "18790:8790" # pi-notify-smart reply/settings/timeline pages
+      # host ports are picked by run.mjs: a pi-web or a page already listening on 3199/18790 on
+      # the host (a dev instance) would otherwise win the race and the browser pass would drive
+      # the WRONG ui
+      - "${PN_PIWEB_PORT:-3199}:3199" # pi-web (driven by the browser pass)
+      - "${PN_PAGES_PORT:-18790}:8790" # pi-notify-smart reply/settings/timeline pages
     command: ["sleep", "infinity"]
 
 volumes:
