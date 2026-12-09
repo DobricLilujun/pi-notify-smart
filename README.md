@@ -95,16 +95,18 @@ Everything runs right inside Pi — no hand-editing config files, no restarts:
 | `/pi-notify-smart ttl <minutes>` | How long cards keep listening for replies |
 | `/pi-notify-smart pause` / `resume` | Pause or resume all outbound notifications |
 | `/pi-notify-smart web` / `pending` / `close` | Links to Settings & Timeline, list or close open cards |
+| `/pi-notify-smart recover [adopt]` | Restore open cards/replies after a crash (`adopt` claims dead project cards) |
 
 ---
 
 ## Smart defaults
 
+- **Rich Markdown cards:** Model outputs in email & web cards render **Markdown natively** — GFM tables, code blocks, lists, headings, and safe clickable links (XSS-escaped).
 - **Reminders & 2-day listening:** Unanswered cards remind every **3 hours** (5 emails total). After reminders end, the card **keeps listening for 2 days** until you reply directly in Pi / Pi Web or it expires.
+- **Wake-on-Reply (zero idle RAM):** Keeps `0` idle Pi sessions in memory (`pi-web` keeps its 10-min idle shutdown). When you reply to a sleeping session, `pi-notify-smart` wakes **only that session** on demand (~18 s) and delivers your reply immediately.
+- **Crash-safe persistence & recovery:** `inbox.json` uses atomic writes + `.bak` auto-recovery; reopening a session restores its status bar and pending replies, or run `/pi-notify-smart recover adopt` to claim cards from a crashed session.
 - **Reassurance while Pi works:** Instant animated **✓ Got it — working on it!** email receipt on reply, **⏳ Still Working** card every **15 min**, and **❗ Interrupted** only when the Pi session itself stops pinging (long commands never false-alarm).
-- **Threaded & repeat-safe:** Reply #1 answers; replies #2+ append requirements to the same task. Accidental duplicate taps/resends are ignored automatically.
-- **Per-level routing:** `session > project > global` (no rule = nobody notified, zero LLM calls).
-- **Zero plaintext secrets:** Mail/SMS credentials live in `0600` files (`file:`) or `env:VAR` — never in `config.json`, logs, or UI.
+- **Threaded, repeat-safe & isolated:** Reply #1 answers; replies #2+ append requirements; duplicates are ignored. Routing is `session > project > global`, and credentials stay in `0600` files (`file:`) or `env:VAR`.
 
 ---
 
@@ -136,7 +138,7 @@ Optional MCP registration in `~/.pi/agent/mcp.json` (exposes `psmart_notify`, `p
 ```
 
 - **[Setup Guide](docs/SETUP-GUIDE.md)** — Gmail/IMAP app passwords, LAN URL, systemd service, secret storage
-- **[Testing](docs/TESTING.md)** — offline test suite (`npm test`, 496 assertions) & Docker end-to-end lab
+- **[Testing](docs/TESTING.md)** — offline test suite (`npm test`, 500+ assertions) & Docker end-to-end lab
 - **[Publishing](docs/PUBLISHING.md)** — GitHub Actions OIDC trusted publishing & release checklist
 - **[Changelog](CHANGELOG.md)** — release history
 
