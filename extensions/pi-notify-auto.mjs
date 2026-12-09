@@ -41,7 +41,7 @@ const CLI =
   (fs.existsSync(path.join(HOME_PKG, "cli.mjs")) ? path.join(HOME_PKG, "cli.mjs") : path.join(os.homedir(), "pi-notify", "cli.mjs"));
 const NODE = process.env.PI_NOTIFY_NODE || process.execPath;
 const DEBUG = process.env.PI_NOTIFY_DEBUG_LOG || path.join(os.homedir(), ".pi", "agent", "extensions", "pi-notify-auto", "debug.log");
-const VERSION = "pkg-1.4.4";
+const VERSION = "pkg-1.4.5";
 
 const dbg = (m) => {
   try {
@@ -361,12 +361,16 @@ export default function (pi) {
     }
   };
 
+  let triggerReplyCheck = null;
+
   pi.on("session_start", async (event, ctx) => {
     remember(ctx);
     cwd = cwd || ctx?.cwd || null;
     dbg(`${tag()} session_start reason=${event?.reason} ${VERSION}`);
     await refreshStatus();
     void recoverOnStart(ctx);
+    // If this session was woken on demand by Wake-on-Reply, pull any pending reply immediately
+    setTimeout(() => void triggerReplyCheck?.().catch(() => {}), 500).unref?.();
   });
   pi.on("session_before_switch", async (_e, ctx) => remember(ctx));
   pi.on("session_shutdown", async () => {
@@ -481,6 +485,7 @@ export default function (pi) {
       statusBar.setReplied();
       dbg(`${tag()} inject OK: ${list.map((r) => r.id).join(",")}`);
     };
+    triggerReplyCheck = tick;
     let tickN = 0;
     const timer = setInterval(() => {
       tick().catch((e) => dbg(`${tag()} tick ERROR: ${String(e?.message || e).slice(0, 200)}`));

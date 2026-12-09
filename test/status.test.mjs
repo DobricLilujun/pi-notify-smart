@@ -894,6 +894,64 @@ console.log("\n== state.json: several writers at once ==");
   dropSecret(refUser);
 }
 
+// 14) Wake-on-Reply: keeps 0 idle Pi sessions in memory and wakes ONLY sleeping sessions with unclaimed replies
+{
+  const { runWakeScan, resetWakeCooldowns } = await import("../lib/wake.mjs");
+  const { newQuestion, recordReply, claimReplies } = await import("../lib/inbox.mjs");
+  resetWakeCooldowns();
+
+  const wakeHits = [];
+  const fakeFetch = async (url, init) => {
+    wakeHits.push({ url, method: init?.method, body: JSON.parse(init?.body || "{}") });
+    return { ok: true, status: 200, text: async () => '{"success":true}' };
+  };
+  const wakeCfg = {
+    ...defCfg,
+    notify: {
+      ...defCfg.notify,
+      wake: { enabled: true, delaySec: 18, cooldownSec: 60, liveGraceSec: 30, piWebUrl: "http://127.0.0.1:30141" },
+    },
+  };
+
+  // A sleeping session (not in state.sessions, or ping > 30s ago) receives a reply
+  const qW = newQuestion({ project: "wake-proj", question: "Wake sleeping session?", sessionId: "sid-sleep-1", kind: "decision" });
+  const rW = recordReply(qW.id, qW.token, "Wake up and run tests!", "email");
+  const tReply = rW.reply.at;
+
+  // Before delaySec (10s < 18s): do NOT wake yet (give live tick() a chance)
+  const wEarly = await runWakeScan({ cfg: wakeCfg, fetchImpl: fakeFetch, now: tReply + 10_000 });
+  t(wEarly.woken.length === 0 && wakeHits.length === 0, "wake waits delaySec (18s) before waking a session", JSON.stringify(wEarly));
+
+  // If the session IS live (pinged 5s ago), do NOT wake
+  const stLiveW = loadState();
+  stLiveW.sessions = { ...(stLiveW.sessions || {}), "sid-sleep-1": { project: "wake-proj", ts: tReply + 20_000 } };
+  saveState(stLiveW);
+  const wLive = await runWakeScan({ cfg: wakeCfg, fetchImpl: fakeFetch, now: tReply + 25_000 });
+  t(wLive.woken.length === 0 && wakeHits.length === 0, "wake skips sessions that are already live (< 30s since last ping)", JSON.stringify(wLive));
+
+  // Now the session is sleeping (ping was 60s ago > 30s): wake fires POST /api/agent/<sid> {"type":"get_state"}
+  const wSleep = await runWakeScan({ cfg: wakeCfg, fetchImpl: fakeFetch, now: tReply + 80_000 });
+  t(
+    wSleep.woken.length === 1 &&
+      wSleep.woken[0].ok === true &&
+      wakeHits.length === 1 &&
+      wakeHits[0].url === "http://127.0.0.1:30141/api/agent/sid-sleep-1" &&
+      wakeHits[0].method === "POST" &&
+      wakeHits[0].body.type === "get_state",
+    "wake sends POST /api/agent/<sid> {type:'get_state'} for a sleeping session with an unclaimed reply",
+    JSON.stringify({ wSleep, wakeHits }),
+  );
+
+  // Cooldown prevents spamming wake inside 60s
+  const wCool = await runWakeScan({ cfg: wakeCfg, fetchImpl: fakeFetch, now: tReply + 100_000 });
+  t(wCool.woken.length === 0 && wakeHits.length === 1, "wake cooldown suppresses duplicate wakes within cooldownSec", JSON.stringify(wCool));
+
+  // Once the reply is claimed, no more wakes even after cooldown expires
+  claimReplies([rW.reply.id]);
+  const wDone = await runWakeScan({ cfg: wakeCfg, fetchImpl: fakeFetch, now: tReply + 200_000 });
+  t(wDone.woken.length === 0 && wakeHits.length === 1, "claimed replies never trigger a wake", JSON.stringify(wDone));
+}
+
 fs.rmSync(SB, { recursive: true, force: true });
 console.log(`\nstatus.test: ${ok} ok, ${fail} fail`);
 if (fail) process.exit(1);

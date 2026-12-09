@@ -1,5 +1,12 @@
 # Changelog pi-notify-smart
 
+## 1.4.5 - Wake-on-Reply: zero idle sessions in RAM, instant wake when you reply
+
+- **Wake-on-Reply (`lib/wake.mjs`)**: lets `pi-web` keep its default 10-minute idle session eviction (0 idle Pi sessions in memory) while still waking the exact target session within ~18 seconds whenever you reply by email or web card (`POST /api/agent/<sessionId> {"type":"get_state"}`).
+- **Instant reply delivery on wake (`extensions/pi-notify-auto.mjs`)**: `session_start` now triggers reply polling within 500 ms so a newly woken session injects your reply immediately instead of waiting 10 s.
+- **Daemon + web integration (`cli.mjs`, `lib/webserver.mjs`)**: both IMAP replies and web-card replies schedule a delayed wake (`delaySec: 18`, per-session `cooldownSec: 60`, skips already-live sessions and paused store), plus `cli.mjs wake [--session <sid>]` for manual checks.
+- **Recovery fix (`lib/inbox.mjs`)**: `recoverableState()` and `adoptProjectCards()` now resolve `sessionId` via the card when absent on the reply record and check `!r.consumed`.
+
 ## 1.4.4 - Crash-safe persistence & automatic card/reply recovery
 
 - **Crash-safe `inbox.json` persistence (`lib/inbox.mjs`)**: writes now use atomic temp-file + rename and maintain a valid `inbox.json.bak` snapshot. If Pi or the server crashes mid-write and truncates `inbox.json`, reads automatically recover from `inbox.json.bak`.

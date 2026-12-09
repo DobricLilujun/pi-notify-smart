@@ -20,6 +20,7 @@ import { unrepliedFor, unrepliedUnowned } from "./lib/inbox.mjs";
 import { sendSms, sendEmail, sendReplyAck } from "./lib/notify.mjs";
 import { loadConfig } from "./lib/config.mjs";
 import { getQuestion, recordReply, questionLink, baseUrl, TUNNEL_PATH, PAUSE_PATH, isPaused, closeQuestion, closeOpenQuestions, openThreads, repliesFor, threadOpen, pendingQuestions as inboxPending, dedupeReplies as inboxDedupe, recoverableState, adoptProjectCards } from "./lib/inbox.mjs";
+import { wakeSession, runWakeScan, scheduleWake, resolveWakeConfig } from "./lib/wake.mjs";
 import { pollEmailReplies } from "./lib/imap.mjs";
 import { resolveRoute, routeSummary, setProjectRoute, detectProjects, statusFor, setReceivers, muteLevel, removeReceiver, setSender, ensureAccount, listAccounts, parseFlags, ensureLevelsShape, describeSecret, setAuto, resolveAuto, autoTable, AUTO_MODE_NAMES, watchedMailboxes, setReminder, resolveReminder, REMINDER_LIMITS, setNotifyPref, resolveAck, resolveProgress, resolveHalted, resolveImages, NOTIFY_PREF_LIMITS, setTtl, forgetAccount } from "./lib/routes.mjs";
 import { CONFIG_PATH, loadState, saveState } from "./lib/config.mjs";
@@ -170,7 +171,13 @@ switch (mode) {
         try {
           const r = await pollEmailReplies(loadConfig());
           const n = (r.found || []).length;
-          if (n) console.log(`[poll] ${n} human reply(ies):`, r.found.map((f) => `#${f.questionId} "${String(f.answer).slice(0, 40)}"`).join(" | "));
+          if (n) {
+            console.log(`[poll] ${n} human reply(ies):`, r.found.map((f) => `#${f.questionId} "${String(f.answer).slice(0, 40)}"`).join(" | "));
+            for (const f of r.found) {
+              const q = getQuestion(f.questionId);
+              if (q?.sessionId) scheduleWake(q.sessionId);
+            }
+          }
         } catch (e) {
           console.log("[poll] error:", e.message);
         }
@@ -222,11 +229,23 @@ switch (mode) {
       } catch (e) {
         console.log("[halted] error:", e.message);
       }
+      try {
+        const w = await runWakeScan({});
+        if (w.woken?.length) {
+          console.log(
+            `[wake] ${w.woken.length} session(s):`,
+            w.woken.map((x) => `${x.sessionId} ${x.ok ? "ok" : "FAILED: " + (x.error || x.skipped)}`).join(" | "),
+          );
+        }
+      } catch (e) {
+        console.log("[wake] error:", e.message);
+      }
     };
     void beatScan();
     setInterval(beatScan, 60_000);
+    const WAKE = resolveWakeConfig(cfg);
     console.log(
-      `heartbeat scan every 60s (progress: first ${PROG.firstMin ?? 15}m, every ${PROG.everyMin ?? 15}m, max ${PROG.maxCards ?? 4}; halted: after ${HALT.afterMin ?? 4}m)`,
+      `heartbeat scan every 60s (progress: first ${PROG.firstMin ?? 15}m, every ${PROG.everyMin ?? 15}m, max ${PROG.maxCards ?? 4}; halted: after ${HALT.afterMin ?? 4}m; wake: ${WAKE.enabled ? `after ${WAKE.delaySec}s -> ${WAKE.piWebUrl}` : "off"})`,
     );
     // Remember where this store lives: a terminal that forgot PI_NOTIFY_* then still finds the
     // same data instead of quietly creating a second store inside the npm package folder.
@@ -786,6 +805,19 @@ switch (mode) {
       projectReplies: rec.projectReplies.map((r) => ({ id: r.id, questionId: r.questionId, answer: r.answer, at: r.at, source: r.source })),
       interruptedBeats,
     });
+    break;
+  }
+  case "wake": {
+    const flags = {};
+    for (let i = 0; i < rest.length; i++) {
+      if (rest[i] === "--session") flags.session = rest[++i];
+      else if (rest[i] === "--force") flags.force = true;
+    }
+    if (flags.session) {
+      show(await wakeSession(flags.session, { force: !!flags.force }));
+    } else {
+      show(await runWakeScan({}));
+    }
     break;
   }
   case "claim": {
