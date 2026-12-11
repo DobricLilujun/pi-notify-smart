@@ -1,5 +1,12 @@
 # Changelog pi-notify-smart
 
+## 1.4.7 - Anti-blocking hardening: 5m LLM budget, delivery-only dedupe, session isolation & incremental IMAP cursor
+
+- **5-minute total LLM Judge budget (`lib/llm.mjs`, `lib/config.mjs`, `extensions/pi-notify-auto.mjs`)**: caps total LLM judge time to `llm.totalBudgetMs` (default `300000` ms = 5 min), only retries without `chat_template_kwargs` on HTTP 400/422 (skipping redundant retries on timeouts/5xx), replaces blocking `execFileSync` with async `execFile` bounded by remaining budget, and raises the extension's `notify` subprocess timeout to 6 min so heuristic fallback always completes and delivers the card.
+- **Delivery-only dedupe & cooldown (`lib/core.mjs`)**: `markNotified()` and `mailBySession` are now recorded **only when a delivery actually succeeds** (`ok === true`), so a transient SMTP outage never locks out retries for 90 s / 15 min.
+- **Strict session isolation (`lib/inbox.mjs`)**: `findOpenQuestion(project, sessionId)` matches only that session's own open cards, so an unowned (`sessionId: null`, e.g. MCP) card never blocks named Pi sessions in the same project.
+- **Incremental IMAP cursor & error isolation (`lib/imap.mjs`, `cli.mjs`)**: advances `imapCursor` per processed UID (including terminal rejections such as `thread full` / `closed` / `expired`) inside a per-message `try/catch`, preventing old messages from being re-read every 60 s.
+
 ## 1.4.6 - Fix silent notification suppression after replying to a decision card
 
 - **Fix (`lib/core.mjs`)**: an **already-answered** decision/failure card whose 2-day append thread was still open used to match `findOpenQuestion(..., { liveThread: true })` and silently suppress (`mailWant = false`) every subsequent decision notification for that session/project — while extending its own 2-day expiry each time. `runNotify()` now only reuses/suppresses against **unanswered** (`liveThread: false`) open decision/failure cards; answered threads still accept appends for 2 days without ever swallowing new turn notifications.

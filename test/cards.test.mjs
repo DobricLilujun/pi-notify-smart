@@ -402,6 +402,59 @@ t(
   );
 }
 
+// --- Stage O: Anti-blocking hardening (delivery-only dedupe/cooldown, session isolation, LLM budget) ---
+{
+  const { alreadyNotified, dedupeKey } = await import("../lib/notify.mjs");
+  const { llmJson } = await import("../lib/llm.mjs");
+
+  // 1) Failed SMTP delivery must NOT mark dedupe or cooldown: an immediate retry must succeed
+  const retryPayload = { project: "demo", session_id: SID, task_goal: "retry test", result: `retry-body-${Date.now()}`, status: "done" };
+  const failRes = await runNotify(retryPayload, { sendEmail: async () => ({ channel: "email", ok: false, error: "SMTP temporary outage" }) });
+  t(
+    failRes.delivered.length === 0 && !alreadyNotified(dedupeKey(retryPayload)),
+    "O1: failed SMTP delivery does NOT trigger dedupe lock (retry stays allowed)",
+    JSON.stringify({ delivered: failRes.delivered, dup: alreadyNotified(dedupeKey(retryPayload)) }),
+  );
+  const okRes = await runNotify(retryPayload, { sendEmail: async () => ({ channel: "email", ok: true, messageId: "<ok@test>" }) });
+  t(
+    okRes.delivered.includes("email") && alreadyNotified(dedupeKey(retryPayload)),
+    "O2: immediate retry after SMTP failure succeeds and THEN records dedupe",
+    JSON.stringify({ delivered: okRes.delivered, dup: alreadyNotified(dedupeKey(retryPayload)) }),
+  );
+  closeQuestion(failRes.reply?.question_id, "test cleanup");
+  closeQuestion(okRes.reply?.question_id, "test cleanup");
+
+  // 2) An unowned (sessionId=null, e.g. MCP) open decision card must NEVER block a named session
+  const qMcp = newQuestion({ project: "demo", question: "MCP unowned open card", sessionId: null, kind: "decision" });
+  closeOpenQuestions({ sessionId: SID });
+  const namedDec = await runNotify(
+    { project: "demo", session_id: SID, task_goal: "named session", result: `named-${Date.now()}`, status: "needs_decision", question: "Named session decision?" },
+    { sendEmail: async () => ({ channel: "email", ok: true, messageId: "<named@test>" }) },
+  );
+  t(
+    !namedDec.reply?.reused_existing_question && namedDec.reply?.question_id !== qMcp.id && namedDec.delivered.includes("email"),
+    "O3: unowned (sessionId=null) MCP decision card never blocks a named session",
+    JSON.stringify({ reused: namedDec.reply?.reused_existing_question, qid: namedDec.reply?.question_id, mcpId: qMcp.id, delivered: namedDec.delivered }),
+  );
+  closeQuestion(qMcp.id, "test cleanup");
+  closeQuestion(namedDec.reply?.question_id, "test cleanup");
+
+  // 3) LLM budget: default 5m totalBudgetMs, skips redundant plain retry on 500, respects total budget
+  t(cfgNow.llm?.totalBudgetMs === 300000, "O4: default LLM totalBudgetMs is 5 minutes (300000ms)", JSON.stringify(cfgNow.llm));
+  let calls500 = 0;
+  const r500 = await llmJson({
+    system: "s",
+    user: "u",
+    cfg: { llm: { provider: "auto", model: "auto", timeoutMs: 2000, totalBudgetMs: 3000 } },
+    fetchImpl: async () => {
+      calls500++;
+      return { ok: false, status: 500, text: async () => "upstream error" };
+    },
+    piRunner: async () => { throw new Error("pi skipped"); },
+  });
+  t(calls500 === 1 && r500.parsed === null, "O5: LLM skips redundant plain retry on HTTP 500 (retries plain only on 400/422)", JSON.stringify({ calls500, errors: r500.errors }));
+}
+
 fs.rmSync(SB, { recursive: true, force: true });
 console.log(`\n== ${ok} ok / ${fail} FAIL ==`);
 process.exit(fail ? 1 : 0);

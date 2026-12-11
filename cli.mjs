@@ -170,10 +170,11 @@ switch (mode) {
       const tick = async () => {
         try {
           const r = await pollEmailReplies(loadConfig());
-          const n = (r.found || []).length;
-          if (n) {
-            console.log(`[poll] ${n} human reply(ies):`, r.found.map((f) => `#${f.questionId} "${String(f.answer).slice(0, 40)}"`).join(" | "));
-            for (const f of r.found) {
+          const real = (r.found || []).filter((f) => f.ok || f.mode === "close");
+          if (real.length) {
+            console.log(`[poll] ${real.length} human reply(ies):`, real.map((f) => `#${f.questionId} "${String(f.answer).slice(0, 40)}"`).join(" | "));
+            for (const f of real) {
+              if (!f.ok) continue;
               const q = getQuestion(f.questionId);
               if (q?.sessionId) scheduleWake(q.sessionId);
             }
