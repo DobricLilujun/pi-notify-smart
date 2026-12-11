@@ -24,7 +24,7 @@ const CLI =
   (fs.existsSync(path.join(HOME_PKG, "cli.mjs")) ? path.join(HOME_PKG, "cli.mjs") : path.join(os.homedir(), "pi-notify-smart", "cli.mjs"));
 const NODE = process.env.PI_NOTIFY_NODE || process.execPath;
 const DEBUG = process.env.PI_NOTIFY_TL_DEBUG_LOG || path.join(os.homedir(), ".pi", "agent", "extensions", "pi-notify-timeline", "debug.log");
-const VERSION = "pkg-1.4.7";
+const VERSION = "pkg-1.4.8";
 
 const dbg = (m) => {
   try {

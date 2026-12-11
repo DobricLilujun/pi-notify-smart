@@ -453,6 +453,24 @@ t(
     piRunner: async () => { throw new Error("pi skipped"); },
   });
   t(calls500 === 1 && r500.parsed === null, "O5: LLM skips redundant plain retry on HTTP 500 (retries plain only on 400/422)", JSON.stringify({ calls500, errors: r500.errors }));
+
+  // 4) "Task done" (kind="done") cards NEVER send reminder emails, and replying to a newer card
+  // supersedes/closes older unanswered cards of the same session
+  const qDoneOld = newQuestion({ project: "demo", question: "Task done", sessionId: "sid-sup", kind: "done" });
+  updateQuestion(qDoneOld.id, { lastMailAt: Date.now() - 4 * 3600_000, emailsSent: 1 });
+  const rDoneRem = await runReminders({ sessionId: "sid-sup", send: async () => ({ ok: true }) });
+  t(rDoneRem.sent.length === 0, "O6: informational kind='done' cards NEVER send reminder emails", JSON.stringify(rDoneRem.sent));
+
+  const qDecOld = newQuestion({ project: "demo", question: "Old decision", sessionId: "sid-sup", kind: "decision" });
+  const qDecNew = newQuestion({ project: "demo", question: "New decision", sessionId: "sid-sup", kind: "decision" });
+  updateQuestion(qDecOld.id, { created: qDecNew.created - 60_000 });
+  recordReply(qDecNew.id, qDecNew.token, "Proceed with new decision", "email");
+  t(
+    !!getQuestion(qDecOld.id)?.closedAt && !!getQuestion(qDoneOld.id)?.closedAt && !getQuestion(qDecNew.id)?.closedAt,
+    "O7: replying to a newer card automatically closes older unanswered cards of the same session",
+    JSON.stringify({ oldDec: getQuestion(qDecOld.id)?.closedReason, oldDone: getQuestion(qDoneOld.id)?.closedReason }),
+  );
+  closeOpenQuestions({ sessionId: "sid-sup" });
 }
 
 fs.rmSync(SB, { recursive: true, force: true });

@@ -1,5 +1,11 @@
 # Changelog pi-notify-smart
 
+## 1.4.8 - Stop nagging on "Task done" cards, auto-close superseded cards on reply & fix timer leak
+
+- **No reminders on `kind: "done"` cards (`lib/core.mjs`)**: `runReminders()` now skips informational `Task done` cards; only `decision` and `failure` cards send reminder emails.
+- **Auto-close older unanswered cards on reply (`lib/inbox.mjs`)**: replying to a newer card for a session automatically closes any older unanswered cards of the same session so superseded cards never send stray reminders.
+- **Extension lifecycle & logging (`extensions/pi-notify-auto.mjs`)**: clears the 10 s poll timer on `session_shutdown` (preventing leaked timers and duplicate reminders after session reloads) and logs `notify FAILED` errors to `debug.log`.
+
 ## 1.4.7 - Anti-blocking hardening: 5m LLM budget, delivery-only dedupe, session isolation & incremental IMAP cursor
 
 - **5-minute total LLM Judge budget (`lib/llm.mjs`, `lib/config.mjs`, `extensions/pi-notify-auto.mjs`)**: caps total LLM judge time to `llm.totalBudgetMs` (default `300000` ms = 5 min), only retries without `chat_template_kwargs` on HTTP 400/422 (skipping redundant retries on timeouts/5xx), replaces blocking `execFileSync` with async `execFile` bounded by remaining budget, and raises the extension's `notify` subprocess timeout to 6 min so heuristic fallback always completes and delivers the card.

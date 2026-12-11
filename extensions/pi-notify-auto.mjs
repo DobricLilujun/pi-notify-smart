@@ -41,7 +41,7 @@ const CLI =
   (fs.existsSync(path.join(HOME_PKG, "cli.mjs")) ? path.join(HOME_PKG, "cli.mjs") : path.join(os.homedir(), "pi-notify", "cli.mjs"));
 const NODE = process.env.PI_NOTIFY_NODE || process.execPath;
 const DEBUG = process.env.PI_NOTIFY_DEBUG_LOG || path.join(os.homedir(), ".pi", "agent", "extensions", "pi-notify-auto", "debug.log");
-const VERSION = "pkg-1.4.7";
+const VERSION = "pkg-1.4.8";
 
 const dbg = (m) => {
   try {
@@ -373,9 +373,14 @@ export default function (pi) {
     setTimeout(() => void triggerReplyCheck?.().catch(() => {}), 500).unref?.();
   });
   pi.on("session_before_switch", async (_e, ctx) => remember(ctx));
+  let pollTimer = null;
   pi.on("session_shutdown", async () => {
     statusBar.dispose();
     stopBeatPulse();
+    if (pollTimer) {
+      clearInterval(pollTimer);
+      pollTimer = null;
+    }
     if (run?.turnId) {
       fireBeat(["--turn", run.turnId, "--end"]);
       run = null;
@@ -487,9 +492,9 @@ export default function (pi) {
     };
     triggerReplyCheck = tick;
     let tickN = 0;
-    const timer = setInterval(() => {
+    pollTimer = setInterval(() => {
       tick().catch((e) => dbg(`${tag()} tick ERROR: ${String(e?.message || e).slice(0, 200)}`));
-      // reminder scan for THIS session's open cards (every 60s; per-card 30min gate is in the CLI)
+      // reminder scan for THIS session's open cards (every 60s; per-card 180min gate is in the CLI)
       if (++tickN % 6 === 0 && sid && cwd) {
         cli(["remind", "--session", sid], { timeoutMs: 60_000 })
           .then((r) => {
@@ -508,7 +513,7 @@ export default function (pi) {
           .catch((e) => dbg(`${tag()} remind ERROR: ${String(e?.message || e).slice(0, 200)}`));
       }
     }, 10_000);
-    timer.unref?.();
+    pollTimer.unref?.();
   }
 
   // ---- notification at the end of a turn (only when a level is active) ----
@@ -585,6 +590,7 @@ export default function (pi) {
         );
       } catch (e) {
         statusBar.clear();
+        dbg(`${tag()} notify FAILED: ${String(e?.message || e).slice(0, 240)}`);
         ctx.ui.notify(`pi-notify-smart failed: ${String(e?.message || e).slice(0, 200)}`, "warning");
       }
     })();
