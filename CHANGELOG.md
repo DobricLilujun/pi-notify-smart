@@ -1,5 +1,9 @@
 # Changelog pi-notify-smart
 
+## 1.4.6 - Fix silent notification suppression after replying to a decision card
+
+- **Fix (`lib/core.mjs`)**: an **already-answered** decision/failure card whose 2-day append thread was still open used to match `findOpenQuestion(..., { liveThread: true })` and silently suppress (`mailWant = false`) every subsequent decision notification for that session/project — while extending its own 2-day expiry each time. `runNotify()` now only reuses/suppresses against **unanswered** (`liveThread: false`) open decision/failure cards; answered threads still accept appends for 2 days without ever swallowing new turn notifications.
+
 ## 1.4.5 - Wake-on-Reply: zero idle sessions in RAM, instant wake when you reply
 
 - **Wake-on-Reply (`lib/wake.mjs`)**: lets `pi-web` keep its default 10-minute idle session eviction (0 idle Pi sessions in memory) while still waking the exact target session within ~18 seconds whenever you reply by email or web card (`POST /api/agent/<sessionId> {"type":"get_state"}`).

@@ -85,6 +85,22 @@ t(!rr.ok && /closed/i.test(rr.error || ""), "A: a closed card REFUSES a late ema
 const dec4 = await runNotify({ ...base, status: "needs_decision", result: `d4 ${Date.now()}`, question: "fresh?" }, {});
 t(!dec4.reply?.reused_existing_question, "A: after the direct reply, a new decision card is FRESH (not blocked by the closed one)");
 
+// Once the human ANSWERS a decision card by email, its thread stays open for appends,
+// yet the next completed decision turn MUST NOT be silently swallowed by that old answered card.
+{
+  const qDec4 = getQuestion(dec4.reply.question_id);
+  recordReply(qDec4.id, qDec4.token, "Go ahead with phase 2", "email");
+  const decNext = await runNotify({ ...base, status: "needs_decision", result: `phase 2 done ${Date.now()}`, question: "Ready to push?" }, {});
+  t(
+    !decNext.reply?.reused_existing_question && !decNext.suppressed && decNext.reply?.question_id !== qDec4.id,
+    "B2: an already-ANSWERED decision card never swallows the next decision turn",
+    JSON.stringify({ r: decNext.reply, s: decNext.suppressed }),
+  );
+  // Restore qDec4 to unanswered for the reminder test below, and close decNext
+  closeQuestion(decNext.reply.question_id, "test cleanup");
+  updateQuestion(qDec4.id, { answered: null, answeredAt: null, replyCount: 0 });
+}
+
 // explicit close of one card
 const qm = newQuestion({ project: "demo", question: "manual", sessionId: SID, kind: "decision" });
 t(closeQuestion(qm.id, "manual") && !getQuestion(qm.id) === false && getQuestion(qm.id).closedAt > 0, "close <qid> closes one card");
