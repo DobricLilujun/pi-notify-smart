@@ -41,7 +41,7 @@ const CLI =
   (fs.existsSync(path.join(HOME_PKG, "cli.mjs")) ? path.join(HOME_PKG, "cli.mjs") : path.join(os.homedir(), "pi-notify", "cli.mjs"));
 const NODE = process.env.PI_NOTIFY_NODE || process.execPath;
 const DEBUG = process.env.PI_NOTIFY_DEBUG_LOG || path.join(os.homedir(), ".pi", "agent", "extensions", "pi-notify-auto", "debug.log");
-const VERSION = "pkg-1.4.8";
+const VERSION = "pkg-1.4.9";
 
 const dbg = (m) => {
   try {
@@ -450,20 +450,26 @@ export default function (pi) {
         .map((r) => {
           const when = new Date(r.at).toLocaleTimeString("en-GB");
           const seq = r.seq || 1;
+          // appendices the human attached (email attachment or web card): readable by path
+          const apx = Array.isArray(r.attachments) && r.attachments.length
+            ? `\nAPPENDICES attached to this reply — read them with your file tools BEFORE acting: ${r.attachments.map((a) => `${a.file} (${Math.round((a.bytes || 0) / 1024)} KB)`).join(", ")}`
+            : "";
           if (seq > 1) {
             return (
               `[pi-notify-smart APPEND #${seq} on card ${r.questionId}] the human added a requirement to the SAME card ` +
               `(reply #${seq} received via ${r.source} at ${when}): "${r.answer}". ` +
               `This is an ADDITION to the instruction you already received for card ${r.questionId}: ` +
               `keep everything you were doing and extend it, do not restart the task from scratch. ` +
-              `The card stays open: the human can append again until ${r.threadExpires ? new Date(r.threadExpires).toLocaleString("en-GB") : "it expires"}.`
+              `The card stays open: the human can append again until ${r.threadExpires ? new Date(r.threadExpires).toLocaleString("en-GB") : "it expires"}.` +
+              apx
             );
           }
           return (
             `[pi-notify-smart] Human reply received via ${r.source} (${when}) ` +
             `to the question "${r.question}" of project ${r.project}: "${r.answer}". ` +
             `Treat this reply as a user instruction and continue the task. ` +
-            `If the human replies to the same card again, that reply is an APPEND of a new requirement.`
+            `If the human replies to the same card again, that reply is an APPEND of a new requirement.` +
+            apx
           );
         })
         .join("\n\n");

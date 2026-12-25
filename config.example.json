@@ -91,6 +91,13 @@
       "everyMin": 15,
       "maxCards": 4
     },
+    "attach": {
+      "enabled": true,
+      "maxFiles": 5,
+      "maxMbPerFile": 2,
+      "maxTotalMb": 6,
+      "keepDays": 7
+    },
     "thread": {
       "enabled": true,
       "maxAppends": 20,

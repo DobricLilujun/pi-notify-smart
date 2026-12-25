@@ -1,5 +1,12 @@
 # Changelog pi-notify-smart
 
+## 1.4.9 - One-tap answers with a real plan + reply appendices
+
+- **Pre-filled one-click reply (`lib/judge.mjs`, `lib/card.mjs`, `lib/core.mjs`)**: the judge now also writes `suggested_reply`, a short ready-to-send instruction; when the card offers options they come back numbered (`1. Rename Ch4 | 2. Rename Ch5 | 3. Remove one (reply with the number you want)`), so replying `2` is enough. If the model is unavailable, `buildSuggestedReply()` derives the same numbered list / concrete instruction from the card itself; an explicit `auto_reply` still wins.
+- **Numbered options inside the card (`lib/card.mjs`)**: the options are also listed in the reply box, so the human can answer with a digit without opening anything else.
+- **No "Open Reply Card" button (`lib/card.mjs`, `lib/core.mjs`)**: most readers are off-LAN, so the mail reply button is the single CTA (a LAN page link is still in the footer of the web card).
+- **Reply appendices (`lib/attach.mjs`)**: files attached to a reply — by **email** (IMAP attachment) or on the **web reply card** (file input, `multipart/form-data`) — are copied to `<store>/attachments/<card id>/N-<name>` (mode `0600`, traversal-proof names, caps `maxFiles`/`maxMbPerFile`/`maxTotalMb`), stored on the reply, shown on the card page and acknowledged on the confirmation page. `cli.mjs replies` carries the paths and the Pi session's injection now ends with `APPENDICES attached by the human … read them with your file tools BEFORE acting`, so the agent detects and reads them. Files are pruned after `notify.attach.keepDays` (7) on each mail poll; `store where` lists the folder. +12 assertions.
+
 ## 1.4.8 - Stop nagging on "Task done" cards, auto-close superseded cards on reply & fix timer leak
 
 - **No reminders on `kind: "done"` cards (`lib/core.mjs`)**: `runReminders()` now skips informational `Task done` cards; only `decision` and `failure` cards send reminder emails.

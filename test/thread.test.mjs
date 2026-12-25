@@ -8,10 +8,12 @@ process.env.PI_NOTIFY_CONFIG = "/tmp/pn-thread-config.json";
 delete process.env.PI_NOTIFY_PAUSE;
 // never inherit a production CARDS_DIR from the developer shell (this machine exports it!)
 process.env.PI_NOTIFY_CARDS_DIR = "/tmp/pn-thread/cards";
+process.env.PI_NOTIFY_ATTACH_DIR = "/tmp/pn-thread/attachments";
 delete process.env.PI_NOTIFY_STORE_POINTER;
 
 import fs from "node:fs";
 import os from "node:os";
+import path from "node:path";
 import http from "node:http";
 import { FIXTURE, isolateStore } from "./fixture.mjs";
 
@@ -36,6 +38,7 @@ fs.writeFileSync(process.env.PI_NOTIFY_STATE, "{}");
 }
 
 const { newQuestion, recordReply, getQuestion, repliesFor, openThreads, threadOpen, closeQuestion, findOpenQuestion, pendingQuestions, updateQuestion, dedupeReplies } = await import("../lib/inbox.mjs");
+const { ATTACH_DIR } = await import("../lib/attach.mjs");
 const { isThreadClose } = await import("../lib/imap.mjs");
 const { resolveReminder } = await import("../lib/routes.mjs");
 const { loadConfig } = await import("../lib/config.mjs");
@@ -128,8 +131,43 @@ page = await get(`/q/${q3.id}?t=${q3.token}`);
 const appends = (page.body.match(/➕ append/g) || []).length;
 ok(appends === 1 && /#2/.test(page.body), "the thread shows reply #2 flagged as an append", `found=${appends}`);
 ok(/Append requirement #3 to Pi/.test(page.body), "the next append is numbered #3");
+
+console.log("\n== web: replying with an appendix (file attachment) ==");
+const BOUND = "pnTestBoundary42";
+const body = Buffer.concat([
+  Buffer.from(`--${BOUND}\r\nContent-Disposition: form-data; name="t"\r\n\r\n${q3.token}\r\n`),
+  Buffer.from(`--${BOUND}\r\nContent-Disposition: form-data; name="msg"\r\n\r\nplease read my patch\r\n`),
+  Buffer.from(`--${BOUND}\r\nContent-Disposition: form-data; name="appendix"; filename="my notes.txt"\r\nContent-Type: text/plain\r\n\r\nappendix content here\r\n`),
+  Buffer.from(`--${BOUND}--\r\n`),
+]);
+const apxRes = await fetch(`http://127.0.0.1:${PORT}/a/${q3.id}`, {
+  method: "POST",
+  headers: { "content-type": `multipart/form-data; boundary=${BOUND}` },
+  body,
+});
+const apxHtml = await apxRes.text();
+ok(apxRes.status === 200 && /Appendices received/.test(apxHtml), "multipart reply with an appendix is accepted and acknowledged", apxHtml.slice(0, 160));
+const apxReplies = repliesFor(q3.id);
+const withApx = apxReplies.find((r) => r.answer === "please read my patch");
+ok(withApx?.attachments?.length === 1 && fs.readFileSync(withApx.attachments[0].file, "utf8") === "appendix content here", "the appendix is stored in the store and readable by path", JSON.stringify(withApx?.attachments));
+ok(
+  withApx.attachments[0].file.startsWith(path.join(ATTACH_DIR, q3.id) + path.sep) &&
+    /^1-my_notes\.txt$/.test(path.basename(withApx.attachments[0].file)) &&
+    withApx.attachments[0].orig === "my notes.txt",
+  "the appendix lives under attachments/<card id>/ with a sanitised name and keeps the original",
+  withApx.attachments[0].file,
+);
+const pageApx = await get(`/q/${q3.id}?t=${q3.token}`);
+ok(/my notes\.txt/.test(pageApx.body), "the card page shows the appendix received", pageApx.body.slice(0, 100));
+// `replies` is what the Pi session polls: it must carry the appendix path so the agent can read it
+const { execFileSync: execApx } = await import("node:child_process");
+const carried = JSON.parse(
+  execApx(process.execPath, ["cli.mjs", "replies", "--session", "sid-3", "--project", "webdemo"], { env: process.env, maxBuffer: 8e6 }).toString(),
+).find((r) => r.answer === "please read my patch");
+ok(carried?.attachments?.[0]?.file === withApx.attachments[0].file, "cli replies carries the appendix path to the agent", JSON.stringify(carried?.attachments));
+execApx(process.execPath, ["cli.mjs", "claim", withApx.id], { env: process.env, maxBuffer: 8e6 });
 // the body parser must not duplicate the payload (bug found on /a)
-ok(getQuestion(q3.id).replyCount === 2, "two replies recorded, payload not duplicated", JSON.stringify({ rc: getQuestion(q3.id).replyCount }));
+ok(getQuestion(q3.id).replyCount === 3, "three replies recorded, payload not duplicated", JSON.stringify({ rc: getQuestion(q3.id).replyCount }));
 const closedPage = await get(`/x/${q3.id}?t=${q3.token}`);
 ok(/Card closed/.test(closedPage.body), "/x closes the card from the browser");
 const afterClose = await get(`/q/${q3.id}?t=${q3.token}`);
@@ -200,7 +238,7 @@ const cli = (args) => JSON.parse(execFileSync(process.execPath, ["cli.mjs", ...a
 const tl = cli(["thread", "list", "--session", "sid-3", "--project", "webdemo"]);
 ok(Array.isArray(tl.threads), "thread list answers JSON", JSON.stringify(tl).slice(0, 120));
 const ts = cli(["thread", "show", q3.id]);
-ok(ts.threads?.[0]?.replies?.length === 2, "thread show returns the card replies", JSON.stringify(ts).slice(0, 160));
+ok(ts.threads?.[0]?.replies?.length === 3, "thread show returns the card replies", JSON.stringify(ts).slice(0, 160));
 const q4 = newQuestion({ project: "webdemo", question: "another card", ttlMinutes: 60, sessionId: "sid-4", route: ROUTE, kind: "decision" });
 recordReply(q4.id, q4.token, "go", "email");
 const tc = cli(["thread", "close", "--session", "sid-4", "--project", "webdemo"]);

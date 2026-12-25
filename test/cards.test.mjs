@@ -316,12 +316,67 @@ t(
   updateQuestion(qExp.id, { expires: Date.now() - 1000 });
   const rExp = recordReply(qExp.id, qExp.token, "After 2 days", "email");
   t(!rExp.ok && /expired/i.test(rExp.error || ""), "L: after 2-day TTL expires, card stops listening cleanly", JSON.stringify(rExp));
-  // Email card with pageLink surfaces a prominent Open Reply Card button
+  // No "Open Reply Card" button (the human is usually not on the LAN): the mail reply button is the CTA
   const linkCardHtml = htmlCard(
     { kind: "decision", project: "demo", needs_human: true, urgency: "high", time: "now", result: "r", output: "o", question: "Pick one", replyTag: `#pn:${qL.id}`, pageLink: "http://example.local:8790/q/abc?t=xyz", mailto: "mailto:a@b.com" },
     cfgNow,
   );
-  t(linkCardHtml.includes("Open Reply Card") && linkCardHtml.includes("http://example.local:8790/q/abc?t=xyz"), "L: email card shows prominent Open Reply Card button");
+  t(
+    !linkCardHtml.includes("Open Reply Card") && linkCardHtml.includes('href="mailto:a@b.com"'),
+    "L: email card has NO Open Reply Card button and uses the mail reply button as the CTA",
+  );
+
+  // The one-click reply is a concrete plan: numbered options the human can answer with a digit
+  const { buildSuggestedReply } = await import("../lib/card.mjs");
+  const sug = buildSuggestedReply({ options: ["Rename the label in Chapter 4", "Rename the label in Chapter 5", "Remove one" ] });
+  t(
+    sug.startsWith("1. Rename the label in Chapter 4") && sug.includes("2. Rename the label in Chapter 5") && sug.includes("number"),
+    "P1: one-click reply numbers the options so the human can answer with a digit",
+    sug,
+  );
+  const sugQ = buildSuggestedReply({ question: "Push commit 159b676 to Overleaf?" }, "fallback");
+  t(sugQ === "Yes — go ahead: Push commit 159b676 to Overleaf", "P2: no options -> one concrete instruction derived from the question", sugQ);
+  t(buildSuggestedReply({}, "fb") === "fb" && buildSuggestedReply({}) === "Yes — continue as planned.", "P3: neutral fallback when nothing is known");
+
+  // An already-numbered card shows its options as a clickable list too
+  const optCardHtml = htmlCard(
+    { kind: "decision", project: "demo", needs_human: true, urgency: "normal", time: "now", result: "r", output: "o", question: "Which label?", replyTag: "#pn:opts", options: ["Rename in Ch4", "Rename in Ch5"], mailto: "mailto:a@b.com", attachNote: "you can also attach files (appendices) to your reply" },
+    cfgNow,
+  );
+  t(optCardHtml.includes(">1.</b> Rename in Ch4") && optCardHtml.includes(">2.</b> Rename in Ch5"), "P4: the card lists the numbered options in the body", optCardHtml.slice(optCardHtml.indexOf("Rename in Ch4") - 90, optCardHtml.indexOf("Rename in Ch4") + 30));
+  t(optCardHtml.includes("appendices"), "P5: the card tells the human they can attach appendices");
+
+  // The judge's suggested_reply becomes the pre-filled one-click text
+  const { normalize } = await import("../lib/card.mjs");
+  const nSug = normalize({ needs_human: true, suggested_reply: "1. Push now | 2. Wait for review (reply with the number you want)" }, { project: "demo", result: "r" });
+  t(nSug.autoReply === "1. Push now | 2. Wait for review (reply with the number you want)", "P6: the model's suggested_reply becomes the one-click text", nSug.autoReply);
+  const nExplicit = normalize({ needs_human: true, suggested_reply: "model idea" }, { project: "demo", result: "r", auto_reply: "human wins" });
+  t(nExplicit.autoReply === "human wins", "P7: an explicit auto_reply still beats the model suggestion");
+
+  // Appendix staging: sanitised names, caps reported, and the injected note the agent will read
+  const { stageAttachments, attachmentNote, parseMultipart } = await import("../lib/attach.mjs");
+  const st = stageAttachments(
+    [
+      { filename: "../../etc/passwd", content: Buffer.from("patch diff") },
+      { filename: "plot.pdf", content: Buffer.from("pdf bytes") },
+    ],
+    { qid: "qAPX", cfg: cfgNow },
+  );
+  t(
+    st.staged.length === 2 &&
+      st.staged.every((a) => a.file.includes(path.join("attachments", "qAPX")) && !a.file.includes("..") && fs.existsSync(a.file)),
+    "P8: appendices are stored under attachments/<qid>/ with traversal-proof names",
+    JSON.stringify(st.staged.map((a) => a.file)),
+  );
+  t(/^APPENDICES attached by the human/.test(attachmentNote(st.staged)) && attachmentNote(st.staged).includes(st.staged[0].file), "P9: attachmentNote hands the agent the readable paths", attachmentNote(st.staged));
+  t(attachmentNote([]) === null, "P10: no appendix -> no note");
+  const many = stageAttachments(Array.from({ length: 9 }, (_, i) => ({ filename: `f${i}.txt`, content: Buffer.from("x") })), { qid: "qAPX2", cfg: cfgNow });
+  t(many.staged.length === 5 && many.dropped.every((d) => /limit/.test(d.reason)), "P11: too many appendices are dropped with their reason", JSON.stringify(many.dropped[0]));
+  const mp = parseMultipart(
+    Buffer.from(`--X\r\nContent-Disposition: form-data; name="msg"\r\n\r\nhello\r\n--X\r\nContent-Disposition: form-data; name="appendix"; filename="a.txt"\r\nContent-Type: text/plain\r\n\r\nBODY\r\n--X--\r\n`),
+    "multipart/form-data; boundary=X",
+  );
+  t(mp.fields.msg === "hello" && mp.files.length === 1 && mp.files[0].filename === "a.txt" && mp.files[0].content.toString() === "BODY", "P12: multipart form fields and files parse correctly", JSON.stringify({ f: mp.fields, n: mp.files.length }));
 }
 
 // --- Stage M: Markdown rendering in email cards (tables, code blocks, lists, links, XSS-safe) ---

@@ -106,6 +106,8 @@ Everything runs right inside Pi — no hand-editing config files, no restarts:
 - **Wake-on-Reply (zero idle RAM):** Keeps `0` idle Pi sessions in memory (`pi-web` keeps its 10-min idle shutdown). When you reply to a sleeping session, `pi-notify-smart` wakes **only that session** on demand (~18 s) and delivers your reply immediately.
 - **Crash-safe persistence & recovery:** `inbox.json` uses atomic writes + `.bak` auto-recovery; reopening a session restores its status bar and pending replies, or run `/pi-notify-smart recover adopt` to claim cards from a crashed session.
 - **Reassurance while Pi works:** Instant animated **✓ Got it — working on it!** email receipt on reply, **⏳ Still Working** card every **15 min**, and **❗ Interrupted** only when the Pi session itself stops pinging (long commands never false-alarm).
+- **Answer with one tap:** the one-click reply is pre-filled by Pi's own model — a short concrete plan, or your options numbered (`1. Rename Ch4 | 2. Rename Ch5 …`) so replying `2` is enough. No "continue as planned" guesswork.
+- **Reply with appendices:** attach a file to your reply (email attachment or the file box on the web card) and Pi copies it into the store and reads it before acting — patches, logs, screenshots, reference PDFs.
 - **Threaded, repeat-safe & isolated:** Reply #1 answers; replies #2+ append requirements; duplicates are ignored. Routing is `session > project > global`, and credentials stay in `0600` files (`file:`) or `env:VAR`.
 
 ---
