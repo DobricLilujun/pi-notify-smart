@@ -121,7 +121,11 @@ switch (mode) {
       fs.mkdirSync(path.dirname(path.resolve(llmOut)), { recursive: true });
       fs.writeFileSync(
         llmOut,
-        JSON.stringify({ at: new Date().toISOString(), judge: r.judge, suggested_reply: r.reply?.suggested_reply ?? null, question: r.reply?.question ?? null }, null, 2),
+        JSON.stringify(
+          { at: new Date().toISOString(), judge: r.judge, suggested_reply: r.reply?.suggested_reply ?? r.card?.autoReply ?? null, question: r.reply?.question ?? r.card?.question ?? null, degraded_note: r.card?.degradedReason ?? null },
+          null,
+          2,
+        ),
       );
     }
     const { card, ...t } = r;
