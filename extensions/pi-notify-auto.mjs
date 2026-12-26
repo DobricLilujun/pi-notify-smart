@@ -41,7 +41,7 @@ const CLI =
   (fs.existsSync(path.join(HOME_PKG, "cli.mjs")) ? path.join(HOME_PKG, "cli.mjs") : path.join(os.homedir(), "pi-notify", "cli.mjs"));
 const NODE = process.env.PI_NOTIFY_NODE || process.execPath;
 const DEBUG = process.env.PI_NOTIFY_DEBUG_LOG || path.join(os.homedir(), ".pi", "agent", "extensions", "pi-notify-auto", "debug.log");
-const VERSION = "pkg-1.4.9";
+const VERSION = "pkg-1.5.0";
 
 const dbg = (m) => {
   try {
@@ -199,6 +199,7 @@ export default function (pi) {
   let hintShown = false;
   let lastInjectedReply = null; // human reply that triggered the upcoming turn (quoted on progress cards)
   let lastUi = null; // latest ctx.ui for Pi Web native status bar updates
+  let sessionModel = null; // { provider, model } of this session, read from ctx.model
   const tag = () => `sid=${sid || "?"} proj=${cwd ? path.basename(cwd) : "?"}`;
 
   const statusBar = createStatusBarController({
@@ -263,11 +264,15 @@ export default function (pi) {
     if (!ctx) return;
     if (ctx.ui) lastUi = ctx.ui;
     if (typeof ctx.cwd === "string" && ctx.cwd) cwd = ctx.cwd;
+    // the model of THIS session: the decision (needs_human, the question, the pre-filled reply)
+    // is made by the same model the human is talking to, not by some configured default
+    if (ctx.model?.id) sessionModel = { provider: ctx.model.provider || null, model: ctx.model.id };
     try {
       const id = ctx.sessionManager?.getSessionId?.();
       if (id) sid = id;
     } catch {}
   };
+  const llmFields = () => (sessionModel?.model ? { llm_provider: sessionModel.provider, llm_model: sessionModel.model } : {});
   const projectId = () => process.env.PI_NOTIFY_PROJECT || path.basename(cwd || process.cwd());
 
   const refreshStatus = async () => {
@@ -373,6 +378,11 @@ export default function (pi) {
     setTimeout(() => void triggerReplyCheck?.().catch(() => {}), 500).unref?.();
   });
   pi.on("session_before_switch", async (_e, ctx) => remember(ctx));
+  pi.on("model_select", async (event, ctx) => {
+    remember(ctx);
+    if (event?.model?.id) sessionModel = { provider: event.model.provider || null, model: event.model.id };
+    dbg(`${tag()} model_select -> ${sessionModel?.provider}/${sessionModel?.model}`);
+  });
   let pollTimer = null;
   pi.on("session_shutdown", async () => {
     statusBar.dispose();
@@ -581,6 +591,7 @@ export default function (pi) {
               output: d.result,
               artifacts: d.files,
               notes: `duration=${Math.round(secs)}s tool_calls=${r.toolCalls}${r.delegated ? " with_delegation" : ""}`,
+              ...llmFields(),
             }),
           ],
           { timeoutMs: 360_000 },

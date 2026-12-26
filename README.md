@@ -14,7 +14,7 @@
 
 ## How it works
 
-Your Pi agent finishes a turn, asks its own model whether a human is actually needed, and sends a clean card with its **raw output**. Reply from your phone (email or the web Reply Card) and your answer wakes **the exact Pi session** that asked — reply again anytime to *append* requirements.
+Your Pi agent finishes a turn, asks **the same model that ran the session** whether a human is actually needed, and sends a clean card with its **raw output**. Reply from your phone (email or the web Reply Card) and your answer wakes **the exact Pi session** that asked — reply again anytime to *append* requirements.
 
 <p align="center">
   <img src="docs/img/how-it-works.png" alt="How pi-notify-smart works" width="100%" />
@@ -49,7 +49,7 @@ Every notification fits one of three visual families (**Action Needed** · **Rem
   </tr>
 </table>
 
-> Also built in: **⏳ Still Working** progress cards every 15 min (`docs/img/card-progress.png`), **❗ Interrupted** alerts (only when the Pi session truly stops pinging), **inline CID screenshots** readable on your phone, and a compact live **Pi Web status bar**.
+> Also built in: **⏳ Still Working** progress cards every 15 min (`docs/img/card-progress.png`), **❗ Interrupted** alerts (only when the Pi session truly stops pinging), **inline CID screenshots** readable on your phone, and a compact live **Pi Web status bar**. A slow or dead model never costs you a notification: endpoints are raced under a 12-second budget and the card falls back to Pi's own question and options.
 
 ---
 

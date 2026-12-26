@@ -494,20 +494,37 @@ t(
   closeQuestion(qMcp.id, "test cleanup");
   closeQuestion(namedDec.reply?.question_id, "test cleanup");
 
-  // 3) LLM budget: default 5m totalBudgetMs, skips redundant plain retry on 500, respects total budget
-  t(cfgNow.llm?.totalBudgetMs === 300000, "O4: default LLM totalBudgetMs is 5 minutes (300000ms)", JSON.stringify(cfgNow.llm));
+  // 3) LLM: bounded budget (seconds, not minutes), one attempt per endpoint, never a lost card
+  t(cfgNow.llm?.totalBudgetMs === 12000 && cfgNow.llm?.maxTokens === 400, "O4: the judge runs on a short hard budget (12s overall, 400 tokens out)", JSON.stringify(cfgNow.llm));
   let calls500 = 0;
+  const dead = [{ provider: "dead", model: "m", baseUrl: "http://x.invalid/v1", apiKey: "" }];
+  const t500 = Date.now();
   const r500 = await llmJson({
     system: "s",
     user: "u",
-    cfg: { llm: { provider: "auto", model: "auto", timeoutMs: 2000, totalBudgetMs: 3000 } },
+    candidates: dead,
+    cfg: { llm: { timeoutMs: 2000, totalBudgetMs: 3000 } },
     fetchImpl: async () => {
       calls500++;
       return { ok: false, status: 500, text: async () => "upstream error" };
     },
-    piRunner: async () => { throw new Error("pi skipped"); },
   });
-  t(calls500 === 1 && r500.parsed === null, "O5: LLM skips redundant plain retry on HTTP 500 (retries plain only on 400/422)", JSON.stringify({ calls500, errors: r500.errors }));
+  t(
+    calls500 === 1 && r500.parsed === null && Date.now() - t500 < 3000,
+    "O5: HTTP 500 is retried only once per endpoint (plain retry only on 400/422) and the budget holds",
+    JSON.stringify({ calls500, ms: Date.now() - t500 }),
+  );
+  // a notification whose judge is dead must STILL be delivered
+  const hung = await runNotify(
+    { project: "demo", session_id: SID, task_goal: "hung judge", result: `Should I ship it? ${Date.now()}`, status: "needs_decision" },
+    { sendEmail: async () => ({ channel: "email", ok: true, messageId: "<hung@test>" }) },
+  );
+  t(
+    hung.delivered.includes("email") && hung.card?.degraded === true && /ship it/.test(hung.card?.question || ""),
+    "O8: a hung/dead judge still delivers the card, carrying the agent's own question",
+    JSON.stringify({ delivered: hung.delivered, q: hung.card?.question, deg: hung.card?.degraded }),
+  );
+  closeQuestion(hung.reply?.question_id, "test cleanup");
 
   // 4) "Task done" (kind="done") cards NEVER send reminder emails, and replying to a newer card
   // supersedes/closes older unanswered cards of the same session

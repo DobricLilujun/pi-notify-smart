@@ -115,8 +115,18 @@ switch (mode) {
   case "notify":
   case "judge": {
     const r = await runNotify(await jsonArg(), { dryRun: mode !== "notify" });
+    // debug: `notify '<json>' --llm-out /tmp/judge.json` records what the judge actually did
+    const llmOut = process.argv.includes("--llm-out") ? process.argv[process.argv.indexOf("--llm-out") + 1] : null;
+    if (llmOut) {
+      fs.mkdirSync(path.dirname(path.resolve(llmOut)), { recursive: true });
+      fs.writeFileSync(
+        llmOut,
+        JSON.stringify({ at: new Date().toISOString(), judge: r.judge, suggested_reply: r.reply?.suggested_reply ?? null, question: r.reply?.question ?? null }, null, 2),
+      );
+    }
     const { card, ...t } = r;
     show({
+      judge: t.judge,
       needs_human: t.needs_human,
       kind: t.kind,
       urgency: t.urgency,

@@ -1,6 +1,7 @@
 {
   "language": "en",
   "llm": {
+    "skipWhenExplicitStatus": true,
     "provider": "auto",
     "model": "auto",
     "temperature": 0.2,
