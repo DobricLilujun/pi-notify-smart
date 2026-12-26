@@ -166,7 +166,12 @@ switch (mode) {
     if (ch !== "sms")
       show(
         await sendEmail(
-          { subject: input.subject || "[pi-notify-smart] channel check", html: `<pre>${txt}</pre>`, text: txt },
+          {
+            subject: input.subject || "[pi-notify-smart] channel check",
+            html: (await import("./lib/markdown.mjs")).renderMarkdown(txt),
+            text: txt,
+            files: (input.files || []).map((f) => path.resolve(f)),
+          },
           cfg,
           route,
         ),
