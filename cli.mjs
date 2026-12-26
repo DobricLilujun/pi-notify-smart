@@ -154,8 +154,19 @@ switch (mode) {
     const input = await jsonArg();
     const ch = input.channel || "sms";
     const txt = input.message || `Test pi-notify ${new Date().toLocaleTimeString("en-GB")}`;
+    // route it like a real notification: the SMTP password is a secret reference and is only
+    // resolved by the router, so a raw loadConfig() would send without credentials
+    const { resolveRoute } = await import("./lib/routes.mjs");
+    const route = resolveRoute(cfg, input.project || null, input.session_id || null);
     if (ch !== "email") show(await sendSms(txt, cfg));
-    if (ch !== "sms") show(await sendEmail({ subject: "[pi-notify-smart] test", html: `<pre>${txt}</pre>`, text: txt }, cfg));
+    if (ch !== "sms")
+      show(
+        await sendEmail(
+          { subject: input.subject || "[pi-notify-smart] channel check", html: `<pre>${txt}</pre>`, text: txt },
+          cfg,
+          route,
+        ),
+      );
     break;
   }
   case "mcp": {

@@ -1,5 +1,22 @@
 # Changelog pi-notify-smart
 
+## 1.5.1 - channel check works without credentials, and a cut report says so
+
+- **`pi-notify-smart channel …` fixed (`cli.mjs`)**: the door used to prove SMTP/SMS work without the judge sent with the raw config instead of the routed mailbox, so `passRef: file:…` was never resolved and Gmail answered `Missing credentials for "PLAIN"`. It now routes exactly like a real notification (and uses `lib/routes.mjs`).
+- **A declared cut (`lib/card.mjs`)**: a report longer than 12 000 characters ends with `… — cut at 12 000 characters, the rest stays in the Pi session` instead of stopping mid-sentence, so a truncated card can never be mistaken for the whole story.
+
+## 1.5.0 - a slow model can no longer cost you a notification
+
+- **The judge cannot block delivery any more (`lib/llm.mjs`)**: `psmart_notify` used to hang inside the judge call and never reach SMTP, so no card and no mail existed. Endpoints are now **raced in parallel** under a **hard total budget** (default 9 s per endpoint, 12 s overall, enforced by a timer and not only by per-request aborts): whatever the serving boxes do, a verdict comes back and the card is registered and mailed. Measured on a fleet where 2 of 3 endpoints hang: **3.2-6.3 s** instead of an MCP timeout at 180 s.
+- **The judge runs on the model of the session that asked**: Pi reads `ctx.model` (and `model_select`) and passes `llm_provider` / `llm_model` through `notify`; the other configured endpoints stay in the race as backups (`resolveJudgeCandidates`), so the decision is made by the model that produced the work.
+- **A `done` / `failed` the agent declared itself skips the judge (`llm.skipWhenExplicitStatus`, on by default)**: those cards go out instantly, no round-trip.
+- **A much cheaper contract (`lib/judge.mjs`)**: the judge decides instead of restating the report (`needs_human` / `urgency` / `question` / `options` / `reply` / `why`), the answer is coaxed with an assistant **pre-fill** and parsed from the tail (`extractJson(raw, prefill)`), thinking is switched off in the request, output is capped at 400 tokens. ~1 400 output tokens became ~10, and a slow endpoint became survivable.
+- **The agent's own question is lifted into the card (`extractAgentAsk`)**: even with no model at all the card states what Pi is waiting for (the last question, in any language, including Chinese) and numbers the options it listed, so the notification is answerable - `heuristicVerdict()` is the single source of truth for that path.
+- **The reply draft quotes the question (`buildReplyDraft`)**: the mail body becomes `Pi is asking: …  1. …  2. …  (reply with the number, or write your own)  My answer:` instead of the generic "continue as planned", so the human types under the question or answers with a digit.
+- **A degraded judge is visible, not silent**: the card carries a warning line with the reason (`the model was too slow to judge this - Pi sends its own report instead, and your reply still gets through`), and `notify` returns `judge: { model, ms, degraded, reason, errors, tried }`.
+- **`notify … --llm-out /tmp/judge.json` (`cli.mjs`)** dumps what the judge really did - the way to check a model's output format instead of guessing (the previous `judged_by: "heuristic (invalid JSON)"` in production was invisible otherwise).
+- **New test suite `test/judge.test.mjs` (23 assertions)**: a hung endpoint must not stop the decision; a fully hung judge must return in seconds with the question recovered; a non-JSON answer is treated the same way; a pre-filled tail still parses; the draft and the extraction behave as documented. The `pi --print` last resort is off the critical path (opt in with `PI_NOTIFY_LLM_PI_FALLBACK=1`).
+
 ## 1.4.9 - One-tap answers with a real plan + reply appendices
 
 - **Pre-filled one-click reply (`lib/judge.mjs`, `lib/card.mjs`, `lib/core.mjs`)**: the judge now also writes `suggested_reply`, a short ready-to-send instruction; when the card offers options they come back numbered (`1. Rename Ch4 | 2. Rename Ch5 | 3. Remove one (reply with the number you want)`), so replying `2` is enough. If the model is unavailable, `buildSuggestedReply()` derives the same numbered list / concrete instruction from the card itself; an explicit `auto_reply` still wins.
