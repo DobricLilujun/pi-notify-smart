@@ -239,6 +239,7 @@ switch (mode) {
     // heartbeat scan every 60s for running turns (Ongoing progress cards + Interrupted alerts)
     const PROG = cfg.notify?.progress || {};
     const HALT = cfg.notify?.halted || {};
+    const watchSkipped = new Set(); // one log line per distinct reason, not one per minute
     const wakeWarned = new Set(); // one line per stuck reply, not one per minute
     const beatScan = async () => {
       try {
@@ -271,7 +272,14 @@ switch (mode) {
             [...(aw.cards || []).map((c) => `${c.agent}/${c.session} ${c.state}${c.ok ? "" : " FAILED: " + (c.skipped || c.error)}`), ...(aw.resumes || []).map((r) => `${r.agent} restart ${r.ran ? "ok" : "skipped: " + (r.skipped || r.output)}`)].join(" | "),
           );
         }
-        for (const sk of aw.skipped || []) console.log(`[watch] skip: ${sk.agent} - ${sk.reason}`);
+        // one line per distinct reason, not one per scan (and "watch disabled" is normal)
+        for (const sk of aw.skipped || []) {
+          if (!sk.agent || /watch disabled/.test(sk.reason || "")) continue;
+          const line = `[watch] skip: ${sk.agent} - ${sk.reason}`;
+          if (watchSkipped.has(line)) continue;
+          watchSkipped.add(line);
+          console.log(line);
+        }
       } catch (e) {
         console.log("[watch] error:", e.message);
       }

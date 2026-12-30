@@ -1,5 +1,10 @@
 # Changelog pi-notify-smart
 
+## 1.6.1 - the watcher stays quiet when it is switched off
+
+- `runWatchScan()` returns the same shape in every branch (`skipped` is always a list of objects), and the heartbeat prints one line per distinct skip reason instead of iterating a string character by character (`[watch] skip: undefined - undefined` every minute with `watch.enabled: false`).
+- `/pi-notify-smart watch status` now reports the open cards plainly (card id, agent, kind, whether the human already answered, the options on offer).
+
 ## 1.6.0 - replies you can read, replies that always arrive, and a watch on non-Pi agents
 
 ### Fixed - your reply arrived as one paragraph

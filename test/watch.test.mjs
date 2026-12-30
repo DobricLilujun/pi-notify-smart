@@ -205,7 +205,7 @@ const scan = (over = {}) => runWatchScan({ cfg: null, now: NOW, send: mockSend, 
     c.watch.enabled = false;
   });
   const off = await scan({});
-  t(off.skipped === "watch disabled" && off.cards.length === 0, "with watch.enabled=false nothing is scanned or sent", JSON.stringify(off));
+t(Array.isArray(off.skipped) && /watch disabled/.test(off.skipped[0]?.reason || "") && off.cards.length === 0, "with watch.enabled=false nothing is scanned, and the reason is a reportable object", JSON.stringify(off.skipped));
   patchCfg((c) => {
     c.watch.enabled = true;
   });
