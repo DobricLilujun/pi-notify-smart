@@ -1,5 +1,9 @@
 # Changelog pi-notify-smart
 
+## 1.6.3 - the text part of the mail gets the choices too
+
+- A card with options rendered them only in the HTML; the **plain-text** alternative had just the one-click sentence. Now the text version lists them one per line, indented and numbered, followed by "reply with the number you want, or write your own" - the same thing the card shows. +3 assertions.
+
 ## 1.6.2 - the model can no longer erase the options the agent offered
 
 - A judge answer with `"options": []` **or** with the options as one string (`"A | B | C"`) used to reach the card as an empty list: `verdict.options || input.options` treats `[]` as a value, and `normalizeOptions` on a string yields nothing. So a card could arrive with numbered options silently missing - which happened in production on the first 1.6.1 card.

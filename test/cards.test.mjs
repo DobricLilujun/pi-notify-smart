@@ -526,6 +526,20 @@ t(
   );
   closeQuestion(hung.reply?.question_id, "test cleanup");
 
+  // 3b) A text-only reader gets the same numbered choices, one per line
+  {
+    let mail = null;
+    const rTxt = await runNotify(
+      { project: "demo", session_id: SID, task_goal: "text part", result: `Should I deploy now? ${Date.now()}`, status: "needs_decision", question: "Deploy now?", options: ["1. Ship it", "2. Hold off", "Roll it back"], force: true },
+      { sendEmail: async (m) => { mail = m; return { channel: "email", ok: true, messageId: "<txt@test>" }; } },
+    );
+    const text = mail?.text || "";
+    t(/^Options:\n {2}1\. Ship it\n {2}2\. Hold off\n {2}3\. Roll it back\n/m.test(text), "the plain-text mail lists the options one per line, indented and numbered", JSON.stringify(text.slice(0, 240)));
+    t(/reply with the number/.test(text), "and says you can answer with a number");
+    t((mail?.html || "").split("text-indent:-28px").length - 1 === 3, "the HTML card shows the same three options with a hanging indent", String((mail?.html || "").split("text-indent:-28px").length - 1));
+    closeQuestion(rTxt.reply?.question_id, "test cleanup");
+  }
+
   // 4) "Task done" (kind="done") cards NEVER send reminder emails, and replying to a newer card
   // supersedes/closes older unanswered cards of the same session
   const qDoneOld = newQuestion({ project: "demo", question: "Task done", sessionId: "sid-sup", kind: "done" });
