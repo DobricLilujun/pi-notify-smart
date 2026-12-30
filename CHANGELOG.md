@@ -1,5 +1,10 @@
 # Changelog pi-notify-smart
 
+## 1.6.2 - the model can no longer erase the options the agent offered
+
+- A judge answer with `"options": []` **or** with the options as one string (`"A | B | C"`) used to reach the card as an empty list: `verdict.options || input.options` treats `[]` as a value, and `normalizeOptions` on a string yields nothing. So a card could arrive with numbered options silently missing - which happened in production on the first 1.6.1 card.
+- `optionList()` in `lib/judge.mjs` normalises array / string / absent before choosing between the model's list, the agent's `options`, and the options extracted from the report; `normalize()` no longer lets an empty verdict array shadow the input. +4 assertions (`test/judge.test.mjs`, 28 in that file now).
+
 ## 1.6.1 - the watcher stays quiet when it is switched off
 
 - `runWatchScan()` returns the same shape in every branch (`skipped` is always a list of objects), and the heartbeat prints one line per distinct skip reason instead of iterating a string character by character (`[watch] skip: undefined - undefined` every minute with `watch.enabled: false`).

@@ -9,6 +9,7 @@ import path from "node:path";
 import { isolateStore } from "./fixture.mjs";
 
 const PI_DIR = process.env.PI_CONFIG_DIR;
+
 fs.rmSync("/tmp/pn-judge", { recursive: true, force: true });
 fs.mkdirSync(PI_DIR, { recursive: true });
 fs.writeFileSync(
@@ -139,6 +140,22 @@ const AGENT_REPORT = [
   t(n.question === "Which host?" && n.degraded === true && n.judgeMs === 1200, "the card carries the question and the degraded flag", JSON.stringify({ q: n.question, d: n.degraded }));
 }
 
+// --- 8. the model must never be able to erase the agent's own options ----------------------
+{
+  const cfgJ = { language: "zh", llm: { timeoutMs: 800, totalBudgetMs: 900 } };
+  const mk = (payload) => async () => ({ ok: true, status: 200, text: async () => JSON.stringify({ choices: [{ message: { content: JSON.stringify({ needs_human: true, urgency: "normal", question: "要重启吗？", ...payload }) } }] }) });
+  const base = { project: "p", status: "needs_decision", task_goal: "g", result: "r", options: ["现在重启", "等空闲", "我自己来"] };
+  const empty = await judge(base, cfgJ, { fetchImpl: mk({ options: [] }) });
+  t(JSON.stringify(empty.options) === JSON.stringify(["现在重启", "等空闲", "我自己来"]), "options:[] from the model falls back to the agent's own options (an empty array must not win)", JSON.stringify(empty.options));
+  const str = await judge(base, cfgJ, { fetchImpl: mk({ options: "A 方案 | B 方案 | C 方案" }) });
+  t(JSON.stringify(str.options) === JSON.stringify(["A 方案", "B 方案", "C 方案"]), "options sent as ONE string are split instead of becoming one item", JSON.stringify(str.options));
+  const none = await judge(base, cfgJ, { fetchImpl: mk({}) });
+  t(none.options.length === 3, "no options key at all: the agent's list survives", JSON.stringify(none.options));
+  const { normalize } = await import("../lib/card.mjs");
+  t(normalize({ options: [] }, { options: ["x", "y"], project: "p", result: "…" }).options.length === 2, "normalize() does not let an empty verdict array shadow the input options");
+}
+
 fs.rmSync("/tmp/pn-judge", { recursive: true, force: true });
+
 console.log(`\njudge.test: ${ok} ok, ${fails.length} fail`);
 if (fails.length) process.exit(1);
