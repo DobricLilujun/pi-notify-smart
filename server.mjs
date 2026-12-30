@@ -3,6 +3,7 @@ import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js"
 import { z } from "zod";
 import fs from "node:fs";
 import { loadConfig } from "./lib/config.mjs";
+import { resolveHostAgent } from "./lib/agents.mjs";
 import { runNotify, askHuman, ensureServer, pendingQuestions, unreplied, unrepliedUnowned, claimReplies, getQuestion } from "./lib/core.mjs";
 import { sendSms, sendEmail } from "./lib/notify.mjs";
 import { pollEmailReplies } from "./lib/imap.mjs";
@@ -13,6 +14,10 @@ import { syncEnvDefaultsToConfig } from "./lib/routes.mjs";
 
 const taskSchema = {
   project: z.string().describe("project / repository concerned"),
+  session_id: z
+    .string()
+    .optional()
+    .describe("Pi session id this task belongs to (usually not needed: the server resolves it from the process tree, so replies can be routed back and a sleeping session can be woken)"),
   task_goal: z.string().describe("goal of the task as it was requested"),
   result: z
     .string()
@@ -40,6 +45,18 @@ const taskSchema = {
   force: z.boolean().optional().describe("resend even if an identical notification went out less than 15 min ago"),
 };
 
+/**
+ * A card must know the session it belongs to: that is what lets a reply go back into that session
+ * and lets a sleeping pi-web session be woken. Agents do not pass session_id, so we resolve it
+ * from the process tree (the MCP server is a child of the pi process that owns the session).
+ */
+function withSession(input) {
+  if (input?.session_id) return input;
+  const hit = resolveHostAgent();
+  if (!hit) return input;
+  return { ...input, session_id: hit.sessionId, project: input.project || hit.project || input.project };
+}
+
 const server = new McpServer(
   { name: "pi-notify", version: "0.1.0" },
   { instructions: "Notify the human (email, and Free Mobile SMS if enabled) when a Pi task finishes or awaits a decision." },
@@ -65,7 +82,8 @@ server.registerTool(
       "Returns needs_human so the agent knows whether it must stay blocked waiting for an answer.",
     inputSchema: taskSchema,
   },
-  async (input) => {
+  async (raw) => {
+    const input = withSession(raw);
     const r = await runNotify(input, {});
     return out(r, r.card_png);
   },
@@ -78,7 +96,8 @@ server.registerTool(
     description: "Same LLM judgement + generated card, but NO email/SMS. Useful to test the decision threshold.",
     inputSchema: { ...taskSchema, dry_run: z.boolean().optional() },
   },
-  async (input) => {
+  async (raw) => {
+    const input = withSession(raw);
     const r = await runNotify(input, { dryRun: true });
     return out(r, r.card_png);
   },
@@ -118,6 +137,7 @@ server.registerTool(
       "Use this when you are blocked and need a choice / a piece of information.",
     inputSchema: {
       project: z.string(),
+      session_id: z.string().optional().describe("Pi session id (optional: resolved from the process tree)"),
       question: z.string().describe("the exact question, short"),
       options: z.array(z.string()).max(6).optional().describe("suggested buttons (max 6)"),
       reason: z.string().optional().describe("why you are blocked"),
@@ -125,8 +145,8 @@ server.registerTool(
       waitSeconds: z.number().min(0).max(120).optional().describe("block the call until the answer arrives (0-120s)"),
     },
   },
-  async (input) => {
-    const r = await askHuman(input, {});
+  async (raw) => {
+    const r = await askHuman(withSession(raw), {});
     let got = null;
     if (input.waitSeconds && r.reply) got = await waitForReply(r.reply.question_id, input.waitSeconds);
     return out({ ...r, reply_received: got }, r.card_png);

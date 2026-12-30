@@ -112,3 +112,29 @@ Estimated work: one pass of edits + tests, ~15-20 min, plus ~4 min for CI.
 2. Go ahead, and restart pi-web right after the deploy
 3. Only fix the reply text (A/B/D), leave the web pages and injection format for later
 ```
+
+---
+
+# ✅ What actually shipped — pi-notify-smart **1.6.0** (2026-12-29)
+
+You answered: **1 = do it, 2 = do it, 3 = yes (and watch pi-web), 4 = new requirement (watch Codex credit / usage)**. All four are in, plus the session-routing bug found while diagnosing `01a2562e…`.
+
+| § | Planned | Shipped in 1.6.0 |
+|---|---|---|
+| A | `extractAnswer()` keeps line structure, cuts our quoted draft, cap 4 000 | ✅ exactly as planned |
+| B | `normalizeOptions()`, readable `buildReplyDraft`, roomier card list, receipt 900 chars | ✅ also: stacked markers (`* 2.`), judge prompt asks the model not to number |
+| C | web pages render your reply as Markdown | ✅ card page, thread list, thank-you page |
+| D | injection into the Pi session as a block | ✅ header + card + question + your words indented |
+| E | `no_reply` trap + `files:` attachments | ✅ `sendEmail({files})` + `channel {files:[…]}` (this is how the plan reached you). The `--send` guard was **dropped**: the door that misused `no_reply` was a manual dry-run in this chat, and `cli.mjs judge` already never sends — a new mandatory flag would only push every real caller to type more. Say the word and I add it. |
+| F | tests | ✅ `watch.test.mjs` 32 new + `reply.test.mjs` 9 new; whole suite **12 files / 599 assertions, 0 failures** |
+| — | session bug from `01a2562e…` | ✅ `lib/agents.mjs` (pid → session registry, MCP resolves its own pi process), `psmart_*` fill `session_id`, `runWakeScan` project fallback + adoption + `[wake] skip:` logging + one "your reply is queued" mail after 20 min |
+| 4 | watch Codex credit | ✅ `lib/agentwatch.mjs` + `docs/EXTERNAL-AGENTS.md` + `/pi-notify-smart watch …`. Codex is not installed on this host, so the parser was written against the documented rollout format (`token_count` → `rate_limits.primary.{used_percent,window_minutes,resets_at|resets_in_seconds}`), verified by fixtures for **both** variants, plus a text-pattern fallback so a format change degrades gracefully instead of going blind. |
+
+Not done, on purpose: **no pi-web restart yet** — three agents were working; the extension part of 1.6.0 (injection block + session registry) activates when pi-web next loads it. Say "restart it" whenever.
+
+Turn it on for Codex:
+
+```text
+/pi-notify-smart watch add codex --home ~/.codex --project agent:codex
+/pi-notify-smart watch detect codex
+```

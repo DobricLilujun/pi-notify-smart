@@ -137,12 +137,50 @@ const ackPaused = await sendReplyAck(q0.id, rPaused.reply, { cfg: ackLevelCfg, s
 fs.rmSync(PAUSE_PATH, { force: true });
 t(ackPaused.ok === false && ackPaused.skipped === "pause active" && sentAcks.length === 2, "ack receipt is skipped while the store is paused", JSON.stringify(ackPaused));
 
-// 5) Long reply is truncated around 400 chars
-const longText = "A".repeat(520);
+// 5) A long reply is quoted generously (the complaint was "unreadable", not "too long"), and the
+//    cut is announced instead of ending mid-word
+const longText = "A".repeat(1200);
 const rLong = recordReply(q0.id, q0.token, longText, "web");
 const ackLong = await sendReplyAck(q0.id, rLong.reply, { cfg: ackLevelCfg, send: mockSend, now: () => t0 + 300_000 });
-t(ackLong.ok === true && ackLong.card.quote.length <= 400 && ackLong.card.quote.endsWith("…"), "long human reply is truncated around 400 chars in the ack card", `len=${ackLong.card?.quote?.length}`);
+t(ackLong.ok === true && ackLong.card.quote.length <= 901 && ackLong.card.quote.endsWith("…"), "a long reply is quoted up to 900 chars in the receipt, cut marked with …", `len=${ackLong.card?.quote?.length}`);
 
 fs.rmSync(SB, { recursive: true, force: true });
+// 6) Readability: the reply keeps the human's line structure, and our quoted draft is cut away
+{
+  const { extractAnswer } = await import("../lib/imap.mjs");
+  const quoted = [
+    "Pi is asking:",
+    "  重启 x8/x10 用 host-a 还是 host-b？可以删 ~/lbdrift_run 吗？",
+    "",
+    "Options:",
+    "  1. host-a，删",
+    "  2. host-b，删",
+    "",
+    "Answer with a number, or write your own below:",
+    "",
+    "My answer: 用 host-a",
+    "先别删 ~/lbdrift_run",
+    "",
+    "On Sun, 28 Dec 2026, Pi Agent <pi@x> wrote:",
+    "> 旧的卡片内容",
+    "-- ",
+    "sent from Pi",
+  ].join("\n");
+  const a = extractAnswer(quoted);
+  t(a === "用 host-a\n先别删 ~/lbdrift_run", "our quoted draft is cut at the last 'My answer:' and only the human's words stay", JSON.stringify(a));
+  const multi = extractAnswer("第一行要求\n第二行补充\n\n- 子项一\n- 子项二");
+  t(multi === "第一行要求\n第二行补充\n\n- 子项一\n- 子项二", "line breaks and blank lines of the answer are preserved (no more one-paragraph replies)", JSON.stringify(multi));
+  t(extractAnswer("1\n-- \nSig") === "1", "a bare number answer still works with the signature stripped");
+
+  const { buildReplyDraft, normalizeOptions, buildSuggestedReply } = await import("../lib/card.mjs");
+  const opts = ["1. Ignore it (content was harmless)", "  * 2. Send an apology to the colleague", "option 3: investigate no_reply"];
+  t(JSON.stringify(normalizeOptions(opts)) === JSON.stringify(["Ignore it (content was harmless)", "Send an apology to the colleague", "investigate no_reply"]), "options are stripped of their own numbering so '1. 1.' can never appear", JSON.stringify(normalizeOptions(opts)));
+  const draft = buildReplyDraft({ question: "Restart on host-a or host-b, and may I delete the 40 GB run folder?", options: opts });
+  t(/^Pi is asking:\n {2}\S/.test(draft) && /\n {2}1\. Ignore it \(content was harmless\)\n {2}2\. Send an apology/.test(draft) && /Answer with a number, or write your own below:\n$/.test(draft), "the mail draft: question wrapped, options indented one per line, blank line under the hint", JSON.stringify(draft));
+  t(!draft.includes("  1. 1.") && !buildSuggestedReply({ options: opts }).includes("1. 1."), "neither the draft nor the one-click plan ever double-number", buildSuggestedReply({ options: opts }));
+  const zh = buildReplyDraft({ question: "在哪台机器重启？", options: ["host-a", "host-b"], lang: "zh" });
+  t(zh.startsWith("Pi 在等你决定：") && zh.includes("回一个编号就行"), "the draft speaks the card's language", JSON.stringify(zh.slice(0, 40)));
+}
+
 console.log(`\n== ${ok} ok / ${fail} FAIL ==`);
 process.exit(fail ? 1 : 0);

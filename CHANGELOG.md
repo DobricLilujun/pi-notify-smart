@@ -1,5 +1,30 @@
 # Changelog pi-notify-smart
 
+## 1.6.0 - replies you can read, replies that always arrive, and a watch on non-Pi agents
+
+### Fixed - your reply arrived as one paragraph
+- **`extractAnswer()` keeps your line structure (`lib/imap.mjs`)**: it used to finish with `kept.join(" ")`, deleting **every line break of your reply** before it was stored. Quoted lines and the `--` signature are still stripped, paragraphs survive, cap 1 200 -> 4 000 characters.
+- **Our own quoted draft is cut away**: when your mail client quotes the pre-filled draft back, everything up to the last `My answer:` / `你的回答：` marker is dropped, so only your words are delivered (your instruction used to be buried at the end of a long line).
+- **`normalizeOptions()` (`lib/card.mjs`)** strips a leading `1.` / `1)` / `-` / `(a)` / `option 2:` (and stacked ones like `* 2.`) everywhere options are shown or numbered: a card reading `1. 1. Ignore it` is now impossible. The judge prompt asks the model not to number them either.
+- **The mail draft is laid out, not written (`buildReplyDraft`)**: question wrapped on its own indented lines, options as an indented numbered list one per line, a blank line under "Answer with a number, or write your own below:". A draft cannot be bold, so the structure carries the meaning.
+- **Your replies render as Markdown (`lib/webserver.mjs`)**: the card page, the thread list and the thank-you page used `esc()` (which collapses line breaks); they now go through `renderMarkdown` - escaped first, so still XSS-safe. The "Got it" receipt does the same and quotes 900 characters instead of 400.
+- **The reply injected into the Pi session is a block (`extensions/pi-notify-auto.mjs`)**: a header line, the card and question it answers, then your words verbatim, indented - instead of one flat quoted sentence.
+
+### Fixed - a reply could wait hours because the card did not know its session
+- **The cause**: a card created through the MCP door had `sessionId: null` (`psmart_notify` had no `session_id` at all) - 20 of 78 cards over three days on one machine. Such a card is excluded from `unrepliedFor()` (it is injected only when *some* session of that project happens to be loaded) and Wake-on-Reply skipped it **in total silence**. That is how a human reply waited 11 hours.
+- **`lib/agents.mjs` (new)**: any CLI call carrying `--session` registers `pi-pid -> {sessionId, project, cwd}` in `<store>/agents.json`; the MCP server walks its own `/proc` ancestry to find the pi process that spawned it and fills `session_id` (fallback: exactly one live session sharing the cwd). MCP cards now know their session, replies route back into it, and it can be woken.
+- **`server.mjs`**: `psmart_notify`, `psmart_judge_only` and `psmart_ask` go through `withSession()`; `session_id` is a documented optional field.
+- **`runWakeScan()` never skips silently (`lib/wake.mjs`)**: a reply whose card has no session wakes - and adopts - the project's most recently seen session; when nothing can be woken the reason is reported (`[wake] skip: reply … - no session to wake …`), and after 20 minutes you get exactly one email saying the reply is queued and what to do about it. `adoptQuestion()` / `markReplyUndeliverable()` record it; `cli.mjs agents` shows the registry.
+
+### Added - watch an external agent (Codex CLI and friends)
+- **`lib/agentwatch.mjs` (new)**, documented in `docs/EXTERNAL-AGENTS.md`: it reads `~/.codex/sessions/YYYY/MM/DD/rollout-*.jsonl` (any `*.jsonl` for `kind: "generic"`), finds usage windows in `token_count` events (`used_percent` / `window_minutes` / `resets_at`, or the older `resets_in_seconds`), and raises an **Action Needed** card when the agent went quiet with its credit exhausted - percent, window, reset time and its own words included.
+- When the session **moves again** it asks **"it moved - start it now?"** and only then acts. A restart runs **only** with a configured `resume.command` argv array **and** `resume.enabled`: no shell, the session's own cwd (refused when that directory is gone), a timeout, `{session}` / `{thread}` substitution, and the command printed on the card. "no" / "wait" / "leave it" close the card without touching anything.
+- Doors: `/pi-notify-smart watch [status | once | dry | detect [agent] | on | off | add <id> --home <dir> [--resume-command '<json>'] [--enable-resume]]`, the same via `cli.mjs watch`. It rides the existing 60 s heartbeat and re-reads an untouched log at most every 5 minutes. `watch.enabled` defaults to **off**.
+
+### Tests
+- `test/watch.test.mjs` - 32 new assertions, offline (fixture rollout files in `/tmp`, mocked mail, `/bin/sh` as the restart command): the rate-limit formats (both variants), one card per state change, movement after a stop, yes/no answers, restart exactly once, a disabled resume never running, quota detection from a log sentence, and the two wake fixes (project fallback + adoption; a skip that is finally reported).
+- `test/reply.test.mjs` +9 (draft-marker cut, preserved line breaks, option normalisation, draft layout, zh draft); `test/judge.test.mjs` aligned with the new draft shape. Whole suite: 12 files, 599 assertions.
+
 ## 1.5.1 - channel check works without credentials, and a cut report says so
 
 - **`pi-notify-smart channel …` fixed (`cli.mjs`)**: the door used to prove SMTP/SMS work without the judge sent with the raw config instead of the routed mailbox, so `passRef: file:…` was never resolved and Gmail answered `Missing credentials for "PLAIN"`. It now routes exactly like a real notification (and uses `lib/routes.mjs`).

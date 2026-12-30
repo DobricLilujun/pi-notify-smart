@@ -128,11 +128,12 @@ const AGENT_REPORT = [
 
 // --- 7. the reply draft: the question is copied in, the human only types under it ---
 {
-  const draft = buildReplyDraft({ question: "Restart on host-a or host-b, and may I delete ~/lbdrift_run?", options: ["host-a", "host-b", "keep everything"], plan: "1. host-a | 2. host-b" });
-  t(draft.startsWith("Pi is asking: Restart on host-a or host-b"), "the draft quotes what Pi is waiting for", draft.slice(0, 60));
-  t(/\n1\. host-a\n2\. host-b\n3\. keep everything/.test(draft) && /My answer: $/.test(draft), "the draft numbers the options and leaves the cursor under them", JSON.stringify(draft));
+  const draft = buildReplyDraft({ question: "Restart on host-a or host-b, and may I delete ~/lbdrift_run?", options: ["1. host-a", "host-b", "keep everything"], plan: "1. host-a | 2. host-b" });
+  t(draft.startsWith("Pi is asking:\n  Restart on host-a or host-b"), "the draft quotes what Pi is waiting for, on its own indented lines", JSON.stringify(draft.slice(0, 60)));
+  t(/Options:\n {2}1\. host-a\n {2}2\. host-b\n {2}3\. keep everything/.test(draft) && /Answer with a number, or write your own below:\n$/.test(draft), "the draft numbers the options one per line, without a double number, and leaves a blank line under the hint", JSON.stringify(draft));
+  t(!draft.includes("1. 1."), "an option that came pre-numbered is not numbered twice", draft);
   const onlyQ = buildReplyDraft({ question: "Deploy now?", options: [], plan: "" });
-  t(onlyQ.includes("Deploy now?") && onlyQ.trim().endsWith("My answer:"), "without options it is the question plus a blank to fill", onlyQ);
+  t(onlyQ.includes("Deploy now?") && onlyQ.trim().endsWith("Your answer:"), "without options it is the question plus a blank to fill", JSON.stringify(onlyQ));
   t(buildReplyDraft({}) === "Yes — continue as planned.", "nothing known -> neutral fallback");
   const n = normalize({ needs_human: true, question: "Which host?", _degraded: true, _degraded_reason: "timeout", _ms: 1200, _model: "FastServing/fast-model" }, { project: "p", result: "…" });
   t(n.question === "Which host?" && n.degraded === true && n.judgeMs === 1200, "the card carries the question and the degraded flag", JSON.stringify({ q: n.question, d: n.degraded }));

@@ -41,7 +41,7 @@ const CLI =
   (fs.existsSync(path.join(HOME_PKG, "cli.mjs")) ? path.join(HOME_PKG, "cli.mjs") : path.join(os.homedir(), "pi-notify", "cli.mjs"));
 const NODE = process.env.PI_NOTIFY_NODE || process.execPath;
 const DEBUG = process.env.PI_NOTIFY_DEBUG_LOG || path.join(os.homedir(), ".pi", "agent", "extensions", "pi-notify-auto", "debug.log");
-const VERSION = "pkg-1.5.1";
+const VERSION = "pkg-1.6.0";
 
 const dbg = (m) => {
   try {
@@ -460,25 +460,28 @@ export default function (pi) {
         .map((r) => {
           const when = new Date(r.at).toLocaleTimeString("en-GB");
           const seq = r.seq || 1;
+          // the human's own line structure, indented: one flat quoted sentence was unreadable
+          const body = String(r.answer || "")
+            .split("\n")
+            .map((l) => `  ${l.trimEnd()}`)
+            .join("\n")
+            .trimEnd();
           // appendices the human attached (email attachment or web card): readable by path
           const apx = Array.isArray(r.attachments) && r.attachments.length
-            ? `\nAPPENDICES attached to this reply — read them with your file tools BEFORE acting: ${r.attachments.map((a) => `${a.file} (${Math.round((a.bytes || 0) / 1024)} KB)`).join(", ")}`
+            ? `\nAPPENDICES attached to this reply — read them with your file tools BEFORE acting:\n${r.attachments.map((a) => `  - ${a.file} (${Math.round((a.bytes || 0) / 1024)} KB)`).join("\n")}`
             : "";
-          if (seq > 1) {
-            return (
-              `[pi-notify-smart APPEND #${seq} on card ${r.questionId}] the human added a requirement to the SAME card ` +
-              `(reply #${seq} received via ${r.source} at ${when}): "${r.answer}". ` +
-              `This is an ADDITION to the instruction you already received for card ${r.questionId}: ` +
-              `keep everything you were doing and extend it, do not restart the task from scratch. ` +
-              `The card stays open: the human can append again until ${r.threadExpires ? new Date(r.threadExpires).toLocaleString("en-GB") : "it expires"}.` +
-              apx
-            );
-          }
+          const head =
+            seq > 1
+              ? `[pi-notify-smart APPEND #${seq} on card ${r.questionId}] the human ADDED a requirement to the SAME card (via ${r.source} at ${when}). Keep doing what you were doing and extend it - do not restart the task.`
+              : `[pi-notify-smart] Human reply #${seq} via ${r.source} at ${when} - treat it as a user instruction and continue the task.`;
           return (
-            `[pi-notify-smart] Human reply received via ${r.source} (${when}) ` +
-            `to the question "${r.question}" of project ${r.project}: "${r.answer}". ` +
-            `Treat this reply as a user instruction and continue the task. ` +
-            `If the human replies to the same card again, that reply is an APPEND of a new requirement.` +
+            `${head}\n` +
+            `Card: ${r.questionId} (project ${r.project})\n` +
+            `The question it answers: ${String(r.question || "").replace(/\s+/g, " ").slice(0, 300)}\n` +
+            `The human's words, verbatim:\n${body}\n` +
+            (seq > 1
+              ? `The card stays open: they can append again${r.threadExpires ? ` until ${new Date(r.threadExpires).toLocaleString("en-GB")}` : ""}.`
+              : `If they reply to the same card again, that reply APPENDS a new requirement - extend, never restart.`) +
             apx
           );
         })
@@ -1139,6 +1142,25 @@ Check the rights with /pi-notify-smart status, the mailbox rights with /pi-notif
             : "notifications resumed: the routing decides again who is notified.",
           first === "pause" ? "warning" : "info",
         );
+        return;
+      }
+      if (first === "watch") {
+        const sub = tokens[1] || "status";
+        const tail = tokens.slice(2).filter(Boolean);
+        const allowed = new Set(["status", "once", "dry", "detect", "on", "off", "add"]);
+        if (!allowed.has(sub)) {
+          say("usage: /pi-notify-smart watch [status | once | detect [agent] | on | off | add <id> --home <dir> [--kind codex] [--project <level>] [--resume-command '[\"codex\",\"resume\"]'])", "warning");
+          return;
+        }
+        const r = await cli(["watch", sub, ...tail], { timeoutMs: 120_000 });
+        if (sub === "status") {
+          const ag = (r.agents || []).map((a) => `${a.id} [${a.kind}] ${a.exists ? "found" : "MISSING"} ${a.home || ""}${a.resumeEnabled ? ` · auto-restart: ${a.command}` : a.resumeConfigured ? " · restart command set (not enabled)" : " · no restart command"}`).join("\n") || "no agent configured: /pi-notify-smart watch add codex --home ~/.codex";
+          say(`watching external agents: ${r.enabled ? "ON" : "OFF (switch with: watch on)"}\n${ag}\nopen cards awaiting your answer: ${(r.openCards || []).length}`, r.enabled ? "info" : "warning");
+        } else if (sub === "once" || sub === "dry") {
+          say(`watch scan: ${r.seen ?? 0} session(s) seen · ${r.cards?.length || 0} card(s) ${sub === "dry" ? "(dry: nothing sent)" : "sent"} · ${r.resumes?.length || 0} restart(s)${r.skipped?.length ? ` · skipped: ${r.skipped.map((x) => `${x.agent}: ${x.reason}`).join("; ")}` : ""}`, r.cards?.length ? "warning" : "info");
+        } else {
+          say(JSON.stringify(r).slice(0, 900), "info");
+        }
         return;
       }
       if (first === "pending" || first === "cards") {

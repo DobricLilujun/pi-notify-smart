@@ -21,6 +21,8 @@ import { sendSms, sendEmail, sendReplyAck } from "./lib/notify.mjs";
 import { loadConfig } from "./lib/config.mjs";
 import { getQuestion, recordReply, questionLink, baseUrl, TUNNEL_PATH, PAUSE_PATH, isPaused, closeQuestion, closeOpenQuestions, openThreads, repliesFor, threadOpen, pendingQuestions as inboxPending, dedupeReplies as inboxDedupe, recoverableState, adoptProjectCards } from "./lib/inbox.mjs";
 import { wakeSession, runWakeScan, scheduleWake, resolveWakeConfig } from "./lib/wake.mjs";
+import { registerAgent, agentRegistry, AGENTS_PATH } from "./lib/agents.mjs";
+import { runWatchScan, watchStatus, inspectSession, resolveWatch } from "./lib/agentwatch.mjs";
 import { pollEmailReplies } from "./lib/imap.mjs";
 import { resolveRoute, routeSummary, setProjectRoute, detectProjects, statusFor, setReceivers, muteLevel, removeReceiver, setSender, ensureAccount, listAccounts, parseFlags, ensureLevelsShape, describeSecret, setAuto, resolveAuto, autoTable, AUTO_MODE_NAMES, watchedMailboxes, setReminder, resolveReminder, REMINDER_LIMITS, setNotifyPref, resolveAck, resolveProgress, resolveHalted, resolveImages, NOTIFY_PREF_LIMITS, setTtl, forgetAccount } from "./lib/routes.mjs";
 import { CONFIG_PATH, loadState, saveState } from "./lib/config.mjs";
@@ -237,6 +239,7 @@ switch (mode) {
     // heartbeat scan every 60s for running turns (Ongoing progress cards + Interrupted alerts)
     const PROG = cfg.notify?.progress || {};
     const HALT = cfg.notify?.halted || {};
+    const wakeWarned = new Set(); // one line per stuck reply, not one per minute
     const beatScan = async () => {
       try {
         const r = await runProgressScan({});
@@ -261,12 +264,31 @@ switch (mode) {
         console.log("[halted] error:", e.message);
       }
       try {
+        const aw = await runWatchScan({});
+        if (aw.cards?.length || aw.resumes?.length) {
+          console.log(
+            `[watch] ${aw.cards?.length || 0} card(s)${aw.resumes?.length ? `, ${aw.resumes.length} restart(s)` : ""}:`,
+            [...(aw.cards || []).map((c) => `${c.agent}/${c.session} ${c.state}${c.ok ? "" : " FAILED: " + (c.skipped || c.error)}`), ...(aw.resumes || []).map((r) => `${r.agent} restart ${r.ran ? "ok" : "skipped: " + (r.skipped || r.output)}`)].join(" | "),
+          );
+        }
+        for (const sk of aw.skipped || []) console.log(`[watch] skip: ${sk.agent} - ${sk.reason}`);
+      } catch (e) {
+        console.log("[watch] error:", e.message);
+      }
+      try {
         const w = await runWakeScan({});
         if (w.woken?.length) {
           console.log(
             `[wake] ${w.woken.length} session(s):`,
-            w.woken.map((x) => `${x.sessionId} ${x.ok ? "ok" : "FAILED: " + (x.error || x.skipped)}`).join(" | "),
+            w.woken.map((x) => `${x.sessionId}${x.how && x.how !== "card" ? ` (${x.how})` : ""} ${x.ok ? "ok" : "FAILED: " + (x.error || x.skipped)}`).join(" | "),
           );
+        }
+        // a reply nobody can be delivered to is the one skip worth shouting about (logged once each)
+        for (const sk of w.skipped || []) {
+          if (!/no session to wake/.test(sk.reason || "")) continue;
+          if (wakeWarned.has(sk.reply)) continue;
+          wakeWarned.add(sk.reply);
+          console.log(`[wake] skip: reply ${sk.reply} (card ${sk.card}, project ${sk.project}) - ${sk.reason}`);
         }
       } catch (e) {
         console.log("[wake] error:", e.message);
@@ -775,6 +797,7 @@ switch (mode) {
     }
     if (flags.session) {
       // heartbeat: proves this session is actually watched (visible in `route` / the settings page)
+      registerAgent({ sessionId: flags.session, project: flags.project || null, cwd: flags.cwd || null });
       const st = loadState();
       st.sessions = st.sessions || {};
       st.sessions[flags.session] = { project: flags.project || null, cwd: flags.cwd || null, ts: Date.now() };
@@ -851,6 +874,100 @@ switch (mode) {
     }
     break;
   }
+  case "watch": {
+    const sub = rest[0] || "status";
+    const cfgW = loadConfig();
+    const f = parseFlags(rest.slice(1));
+    if (sub === "status") {
+      show({ ok: true, ...watchStatus(cfgW), note: "watch once | watch dry | watch detect [agent] | watch on|off | watch add <id> --home <dir> [--resume-command '<json array>']" });
+      break;
+    }
+    if (sub === "once" || sub === "dry") {
+      show(await runWatchScan({ cfg: cfgW, notify: sub === "once" }));
+      break;
+    }
+    if (sub === "detect") {
+      const W = resolveWatch(cfgW);
+      const rows = [];
+      for (const a of W.agents) {
+        if (f._.length && !f._.includes(a.id)) continue;
+        const root = a.home && fs.existsSync(a.home) ? path.join(a.home, a.kind === "codex" ? "sessions" : "") : null;
+        if (!root || !fs.existsSync(root)) {
+          rows.push({ agent: a.id, home: a.home, sessions: [] });
+          continue;
+        }
+        const walk = (dir, depth, acc) => {
+          if (depth > 4 || acc.length > 30) return acc;
+          for (const e of fs.readdirSync(dir, { withFileTypes: true })) {
+            const p = path.join(dir, e.name);
+            if (e.isDirectory()) walk(p, depth + 1, acc);
+            else if (e.isFile() && /\.jsonl$/i.test(e.name)) acc.push(p);
+          }
+          return acc;
+        };
+        rows.push({
+          agent: a.id,
+          home: a.home,
+          sessions: walk(root, 0, [])
+            .map((file) => {
+              const i = inspectSession(file, a, cfgW);
+              return { file: path.relative(a.home, file), mtime: new Date(i.mtimeMs).toLocaleString("en-GB"), silenceSec: i.silenceSec, percent: i.percent, windowMin: i.windowMin, resetsAt: i.resetsAt ? new Date(i.resetsAt).toLocaleString("en-GB") : null, quotaText: i.quotaText, halted: i.halted, tooOld: i.tooOld, cwd: i.cwd };
+            })
+            .sort((x, y) => (y.mtime > x.mtime ? 1 : -1))
+            .slice(0, 12),
+        });
+      }
+      show({ ok: true, agents: rows });
+      break;
+    }
+    if (sub === "on" || sub === "off" || sub === "add") {
+      const raw = JSON.parse(fs.readFileSync(CONFIG_PATH, "utf8"));
+      raw.watch = raw.watch || {};
+      if (sub === "on" || sub === "off") {
+        raw.watch.enabled = sub === "on";
+      } else {
+        const id = f._[0] || f.id;
+        if (!id || !f.home) {
+          console.error("usage: cli.mjs watch add <id> --home <dir> [--kind codex|generic] [--resume-command '[\"codex\",\"resume\"]'] [--project <routing level>]");
+          process.exit(1);
+        }
+        const agent = {
+          id,
+          label: f.label || id,
+          kind: f.kind || "codex",
+          home: f.home,
+          ...(f.project ? { notifyProject: f.project } : {}),
+          ...(f["quiet-sec"] ? { quietSec: Number(f["quiet-sec"]) } : {}),
+          ...(f.quota ? { quotaPatterns: String(f.quota).split(",").map((x) => x.trim()).filter(Boolean) } : {}),
+        };
+        if (f["resume-command"]) {
+          let cmd = null;
+          try {
+            cmd = JSON.parse(f["resume-command"]);
+          } catch {
+            console.error("--resume-command must be a JSON array of strings, e.g [\"codex\",\"resume\"]");
+            process.exit(1);
+          }
+          if (!Array.isArray(cmd) || !cmd.length || cmd.some((x) => typeof x !== "string")) {
+            console.error("--resume-command must be a non-empty JSON array of strings");
+            process.exit(1);
+          }
+          agent.resume = { enabled: f.enableResume === true, command: cmd, args: f["resume-args"] ? JSON.parse(f["resume-args"]) : [] };
+        }
+        raw.watch.agents = (raw.watch.agents || []).filter((a) => a.id !== id).concat([agent]);
+        raw.watch.enabled = true;
+      }
+      fs.writeFileSync(CONFIG_PATH, JSON.stringify(raw, null, 2));
+      fs.chmodSync(CONFIG_PATH, 0o600);
+      show({ ok: true, watch: resolveWatch(loadConfig()).agents.map((a) => ({ id: a.id, kind: a.kind, home: a.home, resumeEnabled: a.resume?.enabled === true })), enabled: raw.watch.enabled === true });
+      break;
+    }
+    console.error("usage: cli.mjs watch [status|once|dry|detect [agent]|on|off|add <id> --home <dir>]");
+    process.exit(1);
+  }
+  case "agents":
+    show({ file: AGENTS_PATH, agents: agentRegistry(), note: "which pi process owns which session - how a notification made through MCP still knows the session to reply into" });
+    break;
   case "claim": {
     const ids = rest.filter((x) => /^r[a-z0-9]+$/i.test(x));
     show({ claimed: claimReplies(ids) });
@@ -869,6 +986,7 @@ switch (mode) {
       else if (a === "--start") flags.start = true;
       else if (a === "--end") flags.end = true;
     }
+    if (flags.session) registerAgent({ sessionId: flags.session, project: flags.project || null });
     const r = updateBeat({
       sessionId: flags.session,
       project: flags.project || null,

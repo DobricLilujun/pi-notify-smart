@@ -49,7 +49,7 @@ Every notification fits one of three visual families (**Action Needed** · **Rem
   </tr>
 </table>
 
-> Also built in: **⏳ Still Working** progress cards every 15 min (`docs/img/card-progress.png`), **❗ Interrupted** alerts (only when the Pi session truly stops pinging), **inline CID screenshots** readable on your phone, and a compact live **Pi Web status bar**. A slow or dead model never costs you a notification: endpoints are raced under a 12-second budget and the card falls back to Pi's own question and options.
+> Also built in: **⏳ Still Working** progress cards every 15 min (`docs/img/card-progress.png`), **❗ Interrupted** alerts (only when the Pi session truly stops pinging), **inline CID screenshots** readable on your phone, and a compact live **Pi Web status bar**. A slow or dead model never costs you a notification: endpoints are raced under a 12-second budget and the card falls back to Pi's own question and options. It also watches agents that are **not** Pi — Codex CLI (or any CLI appending to a session log): *"credit exhausted, it stopped"* and *"it moved again — start it now?"* cards, with any restart going through a command you configured and enabled ([setup](docs/EXTERNAL-AGENTS.md)).
 
 ---
 
