@@ -1,5 +1,21 @@
 # Changelog pi-notify-smart
 
+## 1.6.4 - every mail is answerable: the missing reply button, found and fixed
+
+**The reason some mails had no button.** The button is drawn only when the card carries `replyTag` + `mailto`, and those two fields are set only in the one code path that creates a reply question (`runNotify`). Three mail kinds are built elsewhere and were hard-wired to `mailto: null, replyTag: null`, so they rendered with no button and no reply box - and on this machine `email.showWebButtons` is off, so the mailto button is the only button there is:
+- the **"Got it - Working!" receipt** (`buildAckCard`) - by far the most frequent: in session `01a2562e…` (hd-thesis-opt), **30 of its 35 cards** produced such a receipt; 64 receipt mails store-wide, all button-less.
+- the **"Still Working" progress card** (`buildProgressCard`) and the red **"Interrupted" card** (`buildHaltedCard`) - they never referenced a card at all (`#pn:` tag absent), so even if a human typed a reply it would not have been attached to anything.
+- a notification sent with `no_reply: true` (a caller asking for no decision thread) - the mail went out with no way back.
+
+**The fix.**
+- `buildAckCard` / `buildProgressCard` / `buildHaltedCard` take `mailto` + `replyTag`; the receipt's footnote switches from "no reply needed" to "to add a requirement, reply right here" when a button exists.
+- `statusThread(project, sessionId, cfg, title)` in `lib/core.mjs`: the door a status mail answers into - the session's newest open card if it has one, otherwise a quiet **status thread** (`kind: "done"`, which the reminder scan never nags about, so it cannot become spam). One per session per TTL, reused by later progress mails.
+- `replyMailtoFor()`: prefers a mailbox whose content we actually read, but **never drops the button** - falling back to any receiver of that level beats a mail with no way to answer. The subject carries `#pn:<card id>`, which is how the IMAP poll resolves a message back to a card.
+- The receipt now sets `inReplyTo`/`references` to the card it answers and records `ackMailMsgId`; `sendEmail()` passes those headers through, so clients keep the conversation in one thread.
+- `no_reply` keeps its meaning ("no decision thread") but the mail keeps a door via the status thread.
+
+**Tests**: `test/buttons.test.mjs` - 21 new assertions, ending with the invariant measured over every mail the suite sends: *9 mails, 0 without a button*. It also proves the promise end-to-end: answering a receipt from a phone is accepted by `replyAcceptance` for the right card, resolves by the `#pn:` tag, and `extractAnswer` returns the human's own lines without the quoted draft. Two `status.test.mjs` assertions that demanded the old tag-less subjects were rewritten to demand the button. Suite total: **13 files, 627 assertions, 0 failures**.
+
 ## 1.6.3 - the text part of the mail gets the choices too
 
 - A card with options rendered them only in the HTML; the **plain-text** alternative had just the one-click sentence. Now the text version lists them one per line, indented and numbered, followed by "reply with the number you want, or write your own" - the same thing the card shows. +3 assertions.

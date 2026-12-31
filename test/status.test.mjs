@@ -221,8 +221,10 @@ t(
     firstHtml.includes('src="cid:pnmascot"') &&
     (sent[0]?.msg?.images || []).some((im) => im.cid === "pnmascot" && /mascot-working\.gif$/.test(im.name)) &&
     firstSubj.includes("STILL WORKING") &&
-    !firstSubj.includes("#pn:"),
-  "progress card uses shared template, cute mascot GIF, quotes starting reply, shows elapsed time, current step and recent steps, with no #pn tag",
+    /#pn:[a-z0-9]+/.test(firstSubj) &&
+    firstHtml.includes("mailto:") &&
+    /<a[^>]+href="mailto:/.test(firstHtml),
+"progress card: shared template, mascot GIF, quotes the starting reply, elapsed time, current + recent steps - AND it carries the reply button (#pn tag + mailto)",
 );
 
 // Cadence respected: before everyMin (15m after 15m = 30m) -> nothing sent
@@ -362,8 +364,9 @@ t(
     hText.includes("http://pi-test.local:8790") &&
     hSubj.includes("!") &&
     hSubj.includes("Interrupted") &&
-    !hSubj.includes("#pn:"),
-  "halted card is red, uses shared template, has ! in subject, names last step, elapsed time, and base URL",
+    /#pn:[a-z0-9]+/.test(hSubj) &&
+    /<a[^>]+href="mailto:/.test(hHtml),
+  "halted card is red, shared template, ! in subject, names last step + elapsed + base URL - AND carries the reply button",
 );
 
 // Repeated scans for the same turnId must never send a 2nd halted card
