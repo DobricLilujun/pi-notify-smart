@@ -131,6 +131,8 @@ Disable the detectors with `PI_NOTIFY_SECRET_DETECT=0` (credential prompts) or r
 
 ## 6. Tests
 
+`test/extension.test.mjs` (20 assertions) drives the real extension with a stub `pi` and a fake CLI, and proves the glue end to end: a `password:` appearing in a tool's partial output opens exactly **one** window for the right session and host, the wait does **not** consume the answer, the agent then receives a notice carrying the consume command and **no value**, an unanswered window is released when the command finishes, a `BatchMode=yes` command or innocuous output opens nothing, a native prompt is reported only after the grace and its card is closed automatically when the prompt is answered locally, and no credential value ever reaches the debug log.
+
 `test/secrets.test.mjs` (71 assertions) runs the browser module in Node's WebCrypto - the same file
 the page loads - and proves: the crypto round trip, tamper/replay/foreign-key rejection, single use,
 expiry, the page (password field, token check, `no-store`, no mail path), plaintext POST refused,

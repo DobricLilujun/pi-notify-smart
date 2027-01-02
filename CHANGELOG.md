@@ -1,6 +1,11 @@
 # Changelog pi-notify-smart
 
-## 1.7.1 - the e-mail backstop for a 🔐 card, found by testing against production
+## 1.7.2 - the extension glue is now tested, not just written
+
+- `test/extension.test.mjs` (20 assertions) drives the real extension with a stub `pi` and a fake CLI, so the part that turns a blocked Pi into a card - and the human's answer back into a continuation - is verified instead of assumed: exactly one window per blocked tool call, for the right session and host; the wait never consumes the answer; the injected notice carries the consume command and never a value; an unanswered window is released when the command ends; `BatchMode=yes`/innocuous output opens nothing; a native prompt is reported only after the grace period and its card closes itself when the prompt is answered in the interface; no credential value ever reaches the debug log.
+- `docs/SECRET-INPUT.md` records what that suite covers. Suite total: 15 files, 742 assertions.
+
+ the e-mail backstop for a 🔐 card, found by testing against production
 
 The first production run of the 🔐 door caught a real hole: a reply like *"trux-01 password is Probe-S3cr3t-…"* was **recorded**, because the guard only recognised a whole message that looks like a password, not a credential hidden inside a sentence.
 
