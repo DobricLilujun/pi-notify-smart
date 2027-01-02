@@ -15,7 +15,8 @@
 //   node cli.mjs reply <qid> <text>     answer from the machine (same as the button)
 //   node cli.mjs answers                replies received
 //   node cli.mjs tunnel                 cloudflared tunnel (public URL for the reply link)
-import { runNotify, askHuman, ensureServer, pendingQuestions, unreplied, claimReplies, runReminders, updateBeat, runProgressScan, runHaltedScan } from "./lib/core.mjs";
+import { runNotify, askHuman, ensureServer, pendingQuestions, unreplied, claimReplies, runReminders, updateBeat, runProgressScan, runHaltedScan, requestSecret, watchSecretAnswer, waitForSecretAnswer, requestBlocked, resolveBlocked, runSecretHousekeeping } from "./lib/core.mjs";
+import { pendingSecretRequests, takeDeliveredSecret, cancelSecret, redactSecrets, getSecretRequest } from "./lib/vault.mjs";
 import { unrepliedFor, unrepliedUnowned } from "./lib/inbox.mjs";
 import { sendSms, sendEmail, sendReplyAck } from "./lib/notify.mjs";
 import { loadConfig } from "./lib/config.mjs";
@@ -203,8 +204,9 @@ switch (mode) {
         try {
           const r = await pollEmailReplies(loadConfig());
           const real = (r.found || []).filter((f) => f.ok || f.mode === "close");
+          if (r.ignoredAutomated) console.log(`[poll] ignored ${r.ignoredAutomated} automated notification(s)`);
           if (real.length) {
-            console.log(`[poll] ${real.length} human reply(ies):`, real.map((f) => `#${f.questionId} "${String(f.answer).slice(0, 40)}"`).join(" | "));
+            console.log(`[poll] ${real.length} human reply(ies):`, real.map((f) => `#${f.questionId}`).join(" | "));
             for (const f of real) {
               if (!f.ok) continue;
               const q = getQuestion(f.questionId);
@@ -284,6 +286,7 @@ switch (mode) {
         console.log("[watch] error:", e.message);
       }
       try {
+        runSecretHousekeeping(); // expired 🔐 windows and their ciphertext must not pile up
         const w = await runWakeScan({});
         if (w.woken?.length) {
           console.log(
@@ -1045,6 +1048,152 @@ switch (mode) {
     });
     await new Promise(() => {});
     break;
+  }
+
+  // ---------------------------------------------------------------------------
+  // 🔐 secret: a blocked Pi needs a credential (SSH password, sudo, 2FA).
+  //    The human answers on the encrypted page; only this machine decrypts, once.
+  // ---------------------------------------------------------------------------
+  case "secret": {
+    const sub = rest[0] || "status";
+    const tailFrom = rest.indexOf("--");
+    const tail = tailFrom >= 0 ? rest.slice(tailFrom + 1) : [];
+    const head = tailFrom >= 0 ? rest.slice(1, tailFrom) : rest.slice(1);
+    const f = parseFlags(head); // head excludes "--", so flag values cannot be read as ids
+    const id = (f._ || [])[0];
+    const cfgS = loadConfig();
+
+    if (sub === "request") {
+      const r = await requestSecret({
+        project: f.project || require_basename(f.cwd || process.cwd()),
+        session_id: f.session || null,
+        prompt: f.prompt || f._[1] || "Pi needs a passphrase:",
+        target: f.target || "",
+        ttlMin: Number(f.ttl) || 10,
+        note: f.note || "",
+      });
+      if (cfgS.web?.enabled) await ensureServer(cfgS).catch(() => {});
+      show(r);
+      break;
+    }
+
+    if (sub === "wait" || sub === "watch") {
+      if (!id) {
+        console.error("usage: cli.mjs secret wait <secretId> [--question QID] [--timeout 600]");
+        process.exit(1);
+      }
+      // reports the arrival only: the waiting command is what opens the input (`secret run`)
+      const r = await watchSecretAnswer({ secretId: id, questionId: f.question || null, timeoutMs: (Number(f.timeout) || 600) * 1000, pollMs: Number(f.poll) || 1000 });
+      show(r.ok ? { ok: true, arrived: true, bytes: r.bytes ?? null, print: r.print ?? null, consume: `node ${process.argv[1]} secret run ${id} --stdin -- <command>` } : r);
+      if (!r.ok && !r.answeredInProse) process.exit(2);
+      break;
+    }
+
+    if (sub === "take") {
+      const r = takeDeliveredSecret(id);
+      if (!r.ok) {
+        console.error(JSON.stringify(r));
+        process.exit(2);
+      }
+      process.stdout.write(r.value); // raw, single use, for piping
+      break;
+    }
+
+    // SSH_ASKPASS / SSHPASS helper: blocks until the human typed it, then prints it once.
+    if (sub === "askpass") {
+      const wait = await waitForSecretAnswer({ secretId: id, questionId: f.question || null, timeoutMs: (Number(f.timeout) || 900) * 1000, pollMs: 700 });
+      if (!wait.ok) {
+        process.stderr.write(`pi-notify-smart: ${wait.answeredInProse ? `the human answered in prose: ${redactSecrets(String(wait.answer)).slice(0, 120)}` : wait.error}\n`);
+        process.exit(2);
+      }
+      // waitForSecretAnswer() already opened it once - use that value, do not open it again
+      process.stdout.write(wait.value.endsWith("\n") ? wait.value : `${wait.value}\n`);
+      break;
+    }
+
+    // Run a command with the secret handed over stdin (default) or an env var - never argv.
+    if (sub === "run") {
+      const cmd = tail;
+      if (!id || !cmd.length) {
+        console.error('usage: cli.mjs secret run <secretId> [--stdin | --env NAME] [--question QID] [--timeout 900] -- <command> [args...]');
+        process.exit(1);
+      }
+      const wait = await waitForSecretAnswer({ secretId: id, questionId: f.question || null, timeoutMs: (Number(f.timeout) || 900) * 1000, pollMs: 700 });
+      if (!wait.ok) {
+        show({ ok: false, error: wait.answeredInProse ? "the human answered in prose (see the injected reply)" : wait.error, answer: wait.answer ? redactSecrets(String(wait.answer)).slice(0, 200) : undefined });
+        process.exit(2);
+      }
+      const got = { ok: true, value: wait.value, request: wait.request };
+      const mode = f.env ? "env" : f.arg ? "arg" : "stdin";
+      const env = { ...process.env, ...(mode === "env" ? { [String(f.env)]: got.value } : {}) };
+      const args = mode === "arg" ? cmd.slice(1).map((a) => String(a).replaceAll(String(f.arg), got.value)) : cmd.slice(1);
+      const child = spawn(cmd[0], args, { stdio: ["pipe", "inherit", "inherit"], env, shell: false });
+      if (mode === "stdin") {
+        child.stdin.write(got.value.endsWith("\n") ? got.value : `${got.value}\n`);
+        child.stdin.end();
+      }
+      const code = await new Promise((res) => child.on("exit", (c, sig) => res(sig ? 128 : c ?? 1)));
+      show({ ok: code === 0, exitCode: code, delivered_via: mode, secret: { bytes: got.request?.bytes ?? null, print: got.request?.print ?? null, burned: true } });
+      process.exitCode = code === 0 ? 0 : 3;
+      break;
+    }
+
+    if (sub === "status") {
+      const open = pendingSecretRequests().map((r) => ({ id: r.id, project: r.project, prompt: r.prompt, target: r.target, status: r.status, expires: new Date(r.expires).toISOString(), keyPrint: r.keyPrint, deliveredBytes: r.bytes ?? null, print: r.print ?? null }));
+      show({ ok: true, open: open.length, requests: open });
+      break;
+    }
+    if (sub === "cancel") {
+      show(cancelSecret(id, "cancelled"));
+      break;
+    }
+    // cancel a card whose command has finished - but NEVER destroy an input the human already gave
+    if (sub === "release") {
+      const r = getSecretRequest(id);
+      if (!r) {
+        show({ ok: true, alreadyGone: true, id });
+        break;
+      }
+      if (r.status !== "open") {
+        show({ ok: true, kept: r.status, id, bytes: r.bytes ?? null });
+        break;
+      }
+      show({ ...cancelSecret(id, "cancelled"), reason: "the waiting command finished", closedQuestion: f.question ? closeQuestion(f.question, "the waiting command finished") : null });
+      break;
+    }
+    if (sub === "purge") {
+      show({ ok: true, ...runSecretHousekeeping() });
+      break;
+    }
+    console.error('usage: cli.mjs secret request|wait|take|askpass|run|status|cancel|purge …  (see docs/SECRET-INPUT.md)');
+    process.exit(1);
+  }
+
+  // ⏸ blocked: Pi is waiting on a native prompt / a decision it cannot make alone.
+  case "blocked": {
+    const sub = rest[0] || "request";
+    const f = parseFlags(rest.slice(1));
+    const bhead = f._ || [];
+    if (sub === "request") {
+      const r = await requestBlocked({
+        project: f.project || require_basename(f.cwd || process.cwd()),
+        session_id: f.session || null,
+        promptKind: f.kind || "input",
+        title: f.title || bhead[0] || "",
+        body: f.body || "",
+        waitingSec: Number(f.waiting) || 0,
+        options: f.options ? String(f.options).split("|").map((x) => x.trim()).filter(Boolean) : [],
+      });
+      show(r);
+      break;
+    }
+    if (sub === "resolve") {
+      const qid = bhead[0];
+      show({ ok: true, closed: resolveBlocked(qid, f.reason || "answered in the Pi interface") });
+      break;
+    }
+    console.error("usage: cli.mjs blocked request --title '…' [--kind confirm|input|select] [--body '…'] [--options 'a|b'] [--session S] | blocked resolve <questionId>");
+    process.exit(1);
   }
   default:
     console.error("mode inconnu:", mode);

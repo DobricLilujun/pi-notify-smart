@@ -31,6 +31,7 @@ import os from "node:os";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { createStatusBarController } from "../lib/statusbar.mjs";
+import { detectCredentialPrompt, isInteractiveCredentialCommand, guessTarget } from "../lib/prompts.mjs";
 
 // Portable paths: the extension may live inside the pi-notify package (installed with `pi install`)
 // or in ~/.pi/agent/extensions/pi-notify-auto. `pi-notify` resolves from the package, otherwise ~/pi-notify.
@@ -41,7 +42,7 @@ const CLI =
   (fs.existsSync(path.join(HOME_PKG, "cli.mjs")) ? path.join(HOME_PKG, "cli.mjs") : path.join(os.homedir(), "pi-notify", "cli.mjs"));
 const NODE = process.env.PI_NOTIFY_NODE || process.execPath;
 const DEBUG = process.env.PI_NOTIFY_DEBUG_LOG || path.join(os.homedir(), ".pi", "agent", "extensions", "pi-notify-auto", "debug.log");
-const VERSION = "pkg-1.6.4";
+const VERSION = "pkg-1.7.0";
 
 const dbg = (m) => {
   try {
@@ -171,6 +172,9 @@ const HELP = [
   "/pi-notify-smart accounts | forget <name|address>   sender accounts / delete one and its secrets",
   "/pi-notify-smart test [email|sms|both] [message]    send a test notification now",
   "/pi-notify-smart pending                 the open cards (answer by email or on their page)",
+  "/pi-notify-smart watch [status|once|detect|on|off|add <id> --home <dir>]  watch an external agent (Codex CLI): credit-exhausted + 'updated, start it?' cards",
+  "/pi-notify-smart secret [status|ask --prompt \"root@db-1's password:\" --target root@db-1|cancel <id>|release <id>|purge]  🔐 a command needs a password (the answer is encrypted in your browser)",
+  "/pi-notify-smart blocked [request <text>|resolve <cardId>]   ⏸ tell the human Pi is stopped on a prompt or a consent",
   "/pi-notify-smart recover [adopt]         inspect/recover open cards & replies after a crash (adopt claims crashed project cards)",
   "/pi-notify-smart ttl [minutes]           how long a card stays replyable",
   "/pi-notify-smart pause | resume          stop / restart automatic notifications",
@@ -444,6 +448,146 @@ export default function (pi) {
       }
     }
   });
+  // ---- 🔐 a command is blocked on a human, or ⏸ Pi is waiting on a native prompt ----------
+  // The frequent one: `ssh user@host` asking for a password inside a tool call. The extension
+  // notices the prompt in the tool's partial output and opens a 🔐 card whose page encrypts the
+  // answer in the browser; when it arrives, the agent is told (never the value) how to consume it.
+  const SECRET_ON = process.env.PI_NOTIFY_SECRET_DETECT !== "0" && !NESTED;
+  const BLOCKED_AFTER_MS = Math.max(5_000, (Number(process.env.PI_NOTIFY_BLOCKED_SEC) || 20) * 1000);
+  const secretCards = new Map(); // toolCallId -> { questionId, secretId, command, asked }
+  let uiPrompt = { timer: null, questionId: null, kind: null, title: null, since: 0 };
+
+  const injectNotice = (text, details) => {
+    try {
+      pi.sendMessage({ type: "extension", customType: "pi-notify-smart-notice", content: text, display: true, details: details || {} }, { triggerTurn: true, deliverAs: "followUp" });
+      dbg(`${tag()} notice injected: ${String(details?.kind || "notice")} ${String(text).slice(0, 60).replace(/\n/g, " ")}`);
+    } catch (e) {
+      dbg(`${tag()} notice inject FAILED: ${String(e?.message || e).slice(0, 140)}`);
+    }
+  };
+
+  const raiseSecretCard = async (toolCallId, { command, prompt, label }) => {
+    if (!SECRET_ON || !sid || !cwd) return;
+    if (secretCards.get(toolCallId)?.asked) return;
+    const target = guessTarget(command);
+    secretCards.set(toolCallId, { ...(secretCards.get(toolCallId) || {}), command, asked: true });
+    try {
+      const r = await cli(
+        [
+          "secret",
+          "request",
+          "--project",
+          projectId(),
+          "--session",
+          sid,
+          "--prompt",
+          prompt || label || "Pi needs a credential",
+          "--target",
+          target || "",
+          "--ttl",
+          String(Math.max(5, Number(process.env.PI_NOTIFY_SECRET_TTL_MIN) || 15)),
+          "--note",
+          `the command is still running: ${String(command).replace(/\s+/g, " ").slice(0, 180)}`,
+        ],
+        { timeoutMs: 120_000 },
+      );
+      if (!r?.ok && !r?.question_id) {
+        dbg(`${tag()} secret card NOT sent: ${r?.error || r?.skipped || JSON.stringify(r).slice(0, 100)}`);
+        secretCards.delete(toolCallId);
+        return;
+      }
+      secretCards.set(toolCallId, { questionId: r.question_id, secretId: r.secret.id, command, asked: true });
+      statusBar.setWaiting({ questionId: r.question_id, createdAt: Date.now(), lastMailAt: Date.now(), emailsSent: 1, expiresAt: Date.parse(r.secret.expires), reminder: null });
+      dbg(`${tag()} 🔐 card sent for tool ${toolCallId}: #${r.question_id} ${r.secret.id} target=${target || "?"}`);
+
+      // wait (without opening the input) so we can tell the agent the moment it lands
+      void cli(["secret", "watch", r.secret.id, "--question", r.question_id, "--timeout", "1500"], { timeoutMs: 1_560_000 })
+        .then((w) => {
+          if (w?.ok) {
+            injectNotice(
+              `[pi-notify-smart] 🔐 The credential that command was waiting for has been entered on the secure page (${w.bytes} bytes).` +
+                ` It is deliberately NOT in this message and never will be - it can only be opened once, by the command that needs it.\n` +
+                `Consume it inside a single command, without printing it:\n` +
+                `  node ${CLI} secret run ${r.secret.id} --stdin -- <the command>\n` +
+                `  (ssh/scp/rsync: SSH_ASKPASS_REQUIRE=force SSH_ASKPASS='node ${CLI} secret askpass ${r.secret.id}' ssh user@host)\n` +
+                `Never echo it, never write it to a file, and do not ask the human again.`,
+              { kind: "secret-arrived", questionId: r.question_id, secretId: r.secret.id },
+            );
+          } else if (w?.answeredInProse) {
+            injectNotice(
+              `[pi-notify-smart] 🔐 The human answered your credential request in prose instead of typing one: "${String(w.answer || "").slice(0, 300)}". ` +
+                `Act on that; the ${w.source} reply is already in your context.`,
+              { kind: "secret-prose", questionId: r.question_id },
+            );
+          } else {
+            dbg(`${tag()} secret watch ended: ${w?.error || w?.skipped || "?"}`);
+          }
+        })
+        .catch((e) => dbg(`${tag()} secret watch failed: ${String(e?.message || e).slice(0, 120)}`));
+    } catch (e) {
+      dbg(`${tag()} secret request failed: ${String(e?.message || e).slice(0, 140)}`);
+      secretCards.delete(toolCallId);
+    }
+  };
+
+  if (SECRET_ON) {
+    pi.on("tool_execution_start", async (event) => {
+      const cmd = String(event?.args?.command || event?.args?.cmd || "");
+      if (cmd && isInteractiveCredentialCommand(cmd)) secretCards.set(event.toolCallId, { command: cmd, asked: false });
+    });
+    pi.on("tool_execution_update", async (event) => {
+      const state = secretCards.get(event?.toolCallId);
+      if (!state || state.asked) return;
+      const partial = event?.partialResult;
+      const text = typeof partial === "string" ? partial : String(partial?.content ?? partial?.text ?? partial?.stdout ?? JSON.stringify(partial ?? "").slice(0, 1200));
+      const hit = detectCredentialPrompt(text);
+      if (hit.matched) await raiseSecretCard(event.toolCallId, { command: state.command, prompt: hit.prompt, label: hit.label });
+    });
+    pi.on("tool_execution_end", async (event) => {
+      const state = secretCards.get(event?.toolCallId);
+      secretCards.delete(event?.toolCallId);
+      // the command is over: an unanswered 🔐 card is noise, an answered one must survive
+      if (state?.secretId) cli(["secret", "release", state.secretId, ...(state.questionId ? ["--question", state.questionId] : [])], { timeoutMs: 30_000 }).catch(() => {});
+    });
+  }
+
+  // ⏸ a native prompt (ctx.ui.confirm / input / select / editor) is blocking the run: after a
+  // short grace (quick confirmations should not spam), tell the human Pi is STOPPED. Answered
+  // locally? the card closes itself.
+  pi.on("ui_prompt_start", async (event, ctx) => {
+    remember(ctx);
+    if (!sid || !cwd) return;
+    uiPrompt = { ...uiPrompt, kind: event?.kind || "input", title: event?.title || "", since: Date.now() };
+    if (uiPrompt.timer) clearTimeout(uiPrompt.timer);
+    uiPrompt.timer = setTimeout(async () => {
+      try {
+        const r = await cli(
+          ["blocked", "request", "--project", projectId(), "--session", sid, "--kind", uiPrompt.kind, "--title", uiPrompt.title || `Pi is waiting for ${uiPrompt.kind}`, "--body", `The run is stopped since ${Math.round((Date.now() - uiPrompt.since) / 1000)}s waiting for a ${uiPrompt.kind} answer in the Pi interface.`, "--waiting", String(Math.round((Date.now() - uiPrompt.since) / 1000)), "--options", "yes|no"],
+          { timeoutMs: 90_000 },
+        );
+        if (r?.question_id) {
+          uiPrompt.questionId = r.question_id;
+          statusBar.setWaiting({ questionId: r.question_id, createdAt: Date.now(), lastMailAt: Date.now(), emailsSent: 1, expiresAt: Date.now() + 24 * 3600_000, reminder: null });
+          dbg(`${tag()} ⏸ card sent for native prompt kind=${uiPrompt.kind} #${r.question_id}`);
+        } else dbg(`${tag()} ⏸ card not sent: ${r?.error || r?.skipped || "?"}`);
+      } catch (e) {
+        dbg(`${tag()} ⏸ request failed: ${String(e?.message || e).slice(0, 140)}`);
+      }
+    }, BLOCKED_AFTER_MS);
+    uiPrompt.timer.unref?.();
+  });
+  pi.on("ui_prompt_end", async (_e, ctx) => {
+    remember(ctx);
+    if (uiPrompt.timer) clearTimeout(uiPrompt.timer);
+    const qid = uiPrompt.questionId;
+    uiPrompt = { timer: null, questionId: null, kind: null, title: null, since: 0 };
+    if (qid) {
+      cli(["blocked", "resolve", qid, "--reason", "answered in the Pi interface"], { timeoutMs: 30_000 })
+        .then(() => dbg(`${tag()} ⏸ card #${qid} closed (prompt answered locally)`))
+        .catch(() => {});
+    }
+  });
+
   pi.on("agent_end", async (event, ctx) => {
     remember(ctx);
     if (run) run.messages = event.messages || run.messages;
@@ -1142,6 +1286,44 @@ Check the rights with /pi-notify-smart status, the mailbox rights with /pi-notif
             : "notifications resumed: the routing decides again who is notified.",
           first === "pause" ? "warning" : "info",
         );
+        return;
+      }
+      if (first === "secret" || first === "input" || first === "pass") {
+        // 🔐 an input window for a credential (SSH password, sudo, passphrase, 2FA)
+        const sub = tokens[1] || "status";
+        const allowed = new Set(["status", "cancel", "release", "ask", "purge"]);
+        if (!allowed.has(sub)) {
+          say('usage: /pi-notify-smart secret [status | ask --prompt "root@db-1\'s password:" --target root@db-1 | cancel <id> | release <id> | purge]', "warning");
+          return;
+        }
+        const tail = tokens.slice(2).filter(Boolean);
+        if (sub === "ask") {
+          const r = await cli(["secret", "request", "--project", projectId(), "--session", sid, ...tail], { timeoutMs: 120_000 });
+          say(
+            r?.question_id
+              ? `🔐 ${r.ok ? "card sent" : "window open, but the mail failed"} · card #${r.question_id} · id ${r.secret?.id}\ninput page: ${r.secret?.input_page || "?"}\nthe command opens it with: node ${CLI} secret run ${r.secret?.id} --stdin -- <command>`
+              : `could not open an input window: ${r?.error || r?.skipped || "?"}`,
+            r?.question_id ? "info" : "warning",
+          );
+          return;
+        }
+        const r = await cli(["secret", sub, ...tail], { timeoutMs: sub === "purge" ? 60_000 : 90_000 });
+        if (sub === "status") {
+          const rows = (r.requests || []).map((x) => `#${x.id} [${x.project}] ${x.status} · ${x.prompt}${x.target ? ` → ${x.target}` : ""} · closes ${new Date(x.expires).toLocaleString("en-GB")}`);
+          say(rows.length ? `${r.open} input window(s) open:\n${rows.join("\n")}` : "no input window open right now", "info");
+        } else say(JSON.stringify(r).slice(0, 500), "info");
+        return;
+      }
+      if (first === "blocked") {
+        const sub = tokens[1] || "request";
+        const tail = tokens.slice(2).filter(Boolean);
+        if (sub === "request") {
+          const r = await cli(["blocked", "request", "--project", projectId(), "--session", sid, "--title", tail.join(" ") || "Pi needs your go-ahead"], { timeoutMs: 120_000 });
+          say(r?.question_id ? `⏸ card sent · #${r.question_id}` : `could not send: ${r?.error || r?.skipped || "?"}`, r?.question_id ? "info" : "warning");
+          return;
+        }
+        const r = await cli(["blocked", "resolve", ...tail], { timeoutMs: 30_000 });
+        say(JSON.stringify(r).slice(0, 300), "info");
         return;
       }
       if (first === "watch") {

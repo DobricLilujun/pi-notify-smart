@@ -2,9 +2,11 @@ import { McpServer } from "@modelcontextprotocol/sdk/server/mcp.js";
 import { StdioServerTransport } from "@modelcontextprotocol/sdk/server/stdio.js";
 import { z } from "zod";
 import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { loadConfig } from "./lib/config.mjs";
 import { resolveHostAgent } from "./lib/agents.mjs";
-import { runNotify, askHuman, ensureServer, pendingQuestions, unreplied, unrepliedUnowned, claimReplies, getQuestion } from "./lib/core.mjs";
+import { runNotify, askHuman, ensureServer, pendingQuestions, unreplied, unrepliedUnowned, claimReplies, getQuestion, requestSecret, watchSecretAnswer, requestBlocked } from "./lib/core.mjs";
 import { sendSms, sendEmail } from "./lib/notify.mjs";
 import { pollEmailReplies } from "./lib/imap.mjs";
 import { replyFor } from "./lib/inbox.mjs";
@@ -56,6 +58,8 @@ function withSession(input) {
   if (!hit) return input;
   return { ...input, session_id: hit.sessionId, project: input.project || hit.project || input.project };
 }
+
+const CLI_PATH = path.join(path.dirname(fileURLToPath(import.meta.url)), "cli.mjs");
 
 const server = new McpServer(
   { name: "pi-notify", version: "0.1.0" },
@@ -150,6 +154,91 @@ server.registerTool(
     let got = null;
     if (input.waitSeconds && r.reply) got = await waitForReply(r.reply.question_id, input.waitSeconds);
     return out({ ...r, reply_received: got }, r.card_png);
+  },
+);
+
+
+// ---------------------------------------------------------------------------
+// 🔐 psmart_secret - a blocked credential prompt (SSH password, sudo, 2FA code)
+// ---------------------------------------------------------------------------
+server.registerTool(
+  "psmart_secret",
+  {
+    title: "Ask the human for a secret, end-to-end encrypted (blocks until answered)",
+    description:
+      "Use this when a command is BLOCKED waiting for a credential you must not see: an SSH password, a sudo/passphrase, a 2FA code. " +
+      "It sends a 🔐 card whose page encrypts the answer in the browser, so the value never passes through e-mail, the inbox, or your context. " +
+      "Prefer piping it straight into the command: `node <package>/cli.mjs secret run <id> --stdin -- <command>` (or SSH_ASKPASS). " +
+      "Returns only whether the input arrived (bytes + fingerprint) - never the value.",
+    inputSchema: {
+      project: z.string(),
+      prompt: z.string().describe("what the command is asking for, verbatim (e.g. \"root@db-1's password:\")"),
+      target: z.string().optional().describe("where it will be used (host / user / service)"),
+      session_id: z.string().optional().describe("Pi session id (optional: resolved from the process tree)"),
+      ttl_min: z.number().min(1).max(120).optional().describe("how long the input window stays open (default 10)"),
+      wait: z.boolean().optional().describe("wait for the answer instead of returning immediately (default true)"),
+      timeout_sec: z.number().min(5).max(3600).optional().describe("how long to wait (default 900)"),
+    },
+  },
+  async (raw) => {
+    const input = withSession(raw);
+    const sent = await requestSecret({
+      project: input.project,
+      session_id: input.session_id || null,
+      prompt: input.prompt,
+      target: input.target || "",
+      ttlMin: input.ttl_min || 10,
+    });
+    if (!sent.ok && !sent.question_id) return out({ ok: false, error: sent.error || sent.skipped, hint: "no receiver for this level: /pi-notify-smart <email>" });
+    let result = { ok: true, question_id: sent.question_id, secret_id: sent.secret.id, input_page: sent.secret.input_page, expires: sent.secret.expires, delivered_to: sent.delivered };
+    if (input.wait !== false) {
+      const w = await watchSecretAnswer({ secretId: sent.secret.id, questionId: sent.question_id, timeoutMs: (input.timeout_sec || 900) * 1000 });
+      result = {
+        ...result,
+        answered: !!w.ok,
+        bytes: w.bytes ?? null,
+        print: w.print ?? null,
+        // the value is NOT returned on purpose: hand the id to `secret run` / SSH_ASKPASS instead
+        how_to_use: `node ${CLI_PATH} secret run ${sent.secret.id} --stdin -- <your command>`,
+        ...(w.ok ? {} : { error: w.answeredInProse ? "the human answered in prose instead of typing a secret" : w.error, human_said: w.answer ? String(w.answer).slice(0, 300) : undefined }),
+      };
+    }
+    return out(result);
+  },
+);
+
+// ---------------------------------------------------------------------------
+// ⏸ psmart_blocked - Pi is waiting on a native prompt or a go/no-go decision
+// ---------------------------------------------------------------------------
+server.registerTool(
+  "psmart_blocked",
+  {
+    title: "Send a 'Pi is waiting for you' card (urgent, blocking)",
+    description:
+      "Sends a ⏸ card when the run is blocked on something only the human can settle (a consent you cannot assume, a native prompt you cannot answer). " +
+      "Unlike a normal notification, it says clearly that Pi is STOPPED, and it is closed automatically when the local prompt is answered.",
+    inputSchema: {
+      project: z.string(),
+      title: z.string().describe("what Pi is waiting for, short"),
+      kind: z.enum(["input", "confirm", "select", "editor", "decision"]).optional().describe("what kind of prompt is blocking"),
+      body: z.string().optional().describe("context the human needs to decide"),
+      options: z.array(z.string()).max(6).optional().describe("choices, if any"),
+      session_id: z.string().optional(),
+      waiting_sec: z.number().min(0).optional(),
+    },
+  },
+  async (raw) => {
+    const input = withSession(raw);
+    const r = await requestBlocked({
+      project: input.project,
+      session_id: input.session_id || null,
+      promptKind: input.kind || "input",
+      title: input.title,
+      body: input.body || "",
+      options: input.options || [],
+      waitingSec: input.waiting_sec || 0,
+    });
+    return out({ ok: r.ok, question_id: r.question_id, reused: r.reused, delivered: r.delivered, error: r.error }, r.card_png);
   },
 );
 

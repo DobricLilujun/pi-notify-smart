@@ -38,7 +38,7 @@ export function seedConfig(sandbox, { secretsDir } = {}) {
 // production store for one minute broke test/cards.test.mjs). So suites start from nothing.
 const PI_NOTIFY_KEYS = [
   "CONFIG", "RUN_ROOT", "CARDS_DIR", "ATTACH_DIR", "STATE", "SECRETS_DIR", "INBOX", "PAUSE", "TUNNEL",
-  "TL", "TL_INDEX", "SESSIONS_DIR", "SESSIONS", "STORE_POINTER", "WEB_PORT", "DEFAULT_TO", "WATCH_STATE", "AGENTS",
+  "TL", "TL_INDEX", "SESSIONS_DIR", "SESSIONS", "STORE_POINTER", "WEB_PORT", "DEFAULT_TO", "WATCH_STATE", "AGENTS", "SECRET_DIR", "SECRET_KEYS", "SECRET_ENC",
   "LEVEL", "ACCOUNT", "SMS_USER", "SMS_PASS", "NO_STORE_POINTER",
 ];
 

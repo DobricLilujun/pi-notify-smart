@@ -29,6 +29,21 @@ t(!replyAcceptance(cfg, qSession, { ...base, messageId: "<m1>" }).accept, "our o
 t(!replyAcceptance(cfg, qSession, { ...base, subject: "x #pn:a", inReplyTo: null }).accept, "message with neither In-Reply-To nor Re: is ignored");
 t(replyAcceptance(cfg, qSession, { ...base, subject: "Re: x #pn:a", inReplyTo: null, references: ["<m1>"] }).accept, "References are enough");
 
+// A receipt is itself a threaded message, sometimes from the same authorized mailbox.
+const { LABELS, subjectTitle } = await import("../lib/card.mjs");
+const qThread = { ...qSession, ackMailMsgId: "<ack-latest>", reminderMailMsgId: "<reminder>" };
+for (const lang of ["en", "zh"]) {
+  const subject = `[pi-notify-smart] ${subjectTitle("ack", LABELS[lang])} · demo #pn:a`;
+  t(!replyAcceptance(cfg, qThread, { ...base, subject, messageId: "<ack-older>", references: ["<m1>"] }).accept,
+    `${lang}: an older unmarked receipt with References cannot start another acknowledgment`);
+  t(replyAcceptance(cfg, qThread, { ...base, subject: `Re: ${subject}`, inReplyTo: "<ack-latest>" }).accept,
+    `${lang}: genuine replies to the same receipt still work`);
+}
+t(!replyAcceptance(cfg, qThread, { ...base, messageId: "<ack-latest>" }).accept, "known receipt ID is rejected even with a reply subject");
+t(!replyAcceptance(cfg, qThread, { ...base, autoSubmitted: "auto-generated" }).accept, "marked outgoing mail is not accepted as a reply");
+t(replyAcceptance(cfg, qThread, { ...base, subject: "x #pn:a", inReplyTo: "<ack-latest>", autoSubmitted: "no" }).accept,
+  "a human reply recognized via the receipt Message-ID still works without Re:");
+
 const qProject = { id: "b", project: "p1", sessionId: "sid-9", mailMsgId: "<m2>", route: { scope: "project", to: ["bob@x.com"], imapKey: BOX } };
 t(replyAcceptance(cfg, qProject, { ...base, from: "bob@x.com", inReplyTo: "<m2>", subject: "Re: y #pn:b" }).accept, "project level: the project address is accepted");
 t(!replyAcceptance(cfg, qProject, { ...base, from: "alice@x.com", inReplyTo: "<m2>" }).accept, "project level: another session address is refused");
