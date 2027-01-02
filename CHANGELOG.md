@@ -1,5 +1,14 @@
 # Changelog pi-notify-smart
 
+## 1.7.1 - the e-mail backstop for a 🔐 card, found by testing against production
+
+The first production run of the 🔐 door caught a real hole: a reply like *"trux-01 password is Probe-S3cr3t-…"* was **recorded**, because the guard only recognised a whole message that looks like a password, not a credential hidden inside a sentence.
+
+- **`vault.credentialTokens()`** - token-level detection, used by `recordReply()` on secret cards: any token mixing letters with digits or symbols counts, plus a phrase backstop for "password is …" / "pass: …". Paths, URLs, e-mails, `user@host` and lowercase hostnames (`host-a`, `trux-01`, `sfpl-ai-01`) are deliberately **not** flagged, so legitimate guidance ("use ~/.ssh/id_ed25519 on host-a") still reaches the agent.
+- **`notifySecretByMail()`** - a refused password earns the human exactly **one** mail pointing at the input page, carrying the page link and never repeating the secret (`secretMailHintAt` marks the card so it cannot loop).
+- `docs/SECRET-INPUT.md` states the limit honestly: a password shaped exactly like `user@trux-01`, or a plain lowercase word, cannot be told apart from prose - which is why the 🔐 card has no mail button, says why, and the page is the only supported entry.
+- `test/secrets.test.mjs`: +17 assertions (18 credential-token shapes, a password inside a sentence refused, the phrase backstop, guidance accepted, the one-shot guidance mail carrying the link and not the secret). 88 assertions in that file; 722 across the suite.
+
 ## 1.7.0 - 🔐 a blocked `ssh` asks the human, end-to-end encrypted
 
 A command that stops on `root@db-1's password:` used to hang until a human came back to the keyboard, and the obvious workaround - "reply to the notification with the password" - puts that credential in Gmail, in our inbox, in the timeline and, if the agent reads the reply, in the model's context and the session file. This release adds the door that is actually safe, plus the ⏸ card for the other half of the problem (Pi stopped in front of a prompt or a consent it must not assume).

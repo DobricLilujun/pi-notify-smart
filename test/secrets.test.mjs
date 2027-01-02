@@ -58,6 +58,7 @@ const vault = await import("../lib/vault.mjs");
 const client = await import("../lib/assets/secret-client.js"); // the file the page loads
 const inbox = await import("../lib/inbox.mjs");
 const core = await import("../lib/core.mjs");
+
 const prompts = await import("../lib/prompts.mjs");
 const { startServer } = await import("../lib/webserver.mjs");
 
@@ -178,8 +179,20 @@ t(Boolean(srv.server), "the reply server is up for the input page", srv.error);
   t(q.kind === "secret" && q.secretId === r.secret.id, "the card is a secret question bound to the vault request", JSON.stringify({ kind: q.kind, secretId: q.secretId }));
   const reply = inbox.recordReply(q.id, q.token, SECRET, "email");
   t(!reply.ok && /input page/.test(reply.error || ""), "a human who replies to that mail with a password is refused", reply.error);
+  const sneaky = inbox.recordReply(q.id, q.token, "the ssh password on trux-01 is Pr0be!Xy-9988", "email");
+  t(!sneaky.ok, "a password hidden inside a sentence is refused too", sneaky.error || "");
+  const given = inbox.recordReply(q.id, q.token, "password is hunter-2", "email");
+  t(!given.ok, "a reply that literally hands a password over is refused by the phrase backstop", given.error || "");
   const prose = inbox.recordReply(q.id, q.token, "use the deploy key, there is no password", "email");
   t(prose.ok, "prose guidance is still accepted (it is not a credential)");
+  const paths = inbox.recordReply(q.id, q.token, "use ~/.ssh/id_ed25519 on host-a or sfpl-ai-01, root@db-1.internal", "email");
+  t(paths.ok, "paths, hostnames and user@host guidance are not mistaken for a credential", paths.error || "");
+  // ... and the human is told once where the password does belong
+  const mailsBefore = sent.length;
+  const { notifySecretByMail } = await import("../lib/notify.mjs");
+  const hint = await notifySecretByMail(q, (await import("../lib/config.mjs")).loadConfig(), { send });
+  t(hint.ok && sent.length === mailsBefore + 1, "a refused password earns one mail pointing at the page", JSON.stringify(hint));
+  t(sent[sent.length - 1].text.includes("/s/") && !sent[sent.length - 1].text.includes(SECRET), "that mail carries the page link and never repeats the secret");
   noPlaintext("card + reply rules");
 }
 
@@ -287,6 +300,26 @@ t(Boolean(srv.server), "the reply server is up for the input page", srv.error);
 
 // --- 8. detection of the blocked state (what the extension watches) --------------------------
 {
+  // the detector itself, including the shapes that used to slip through
+  const credCases = {
+    "trux-01 password is Probe-S3cr3t-日本-🔐-RotatedAfter": true,
+    "hunter2": true,
+    "Ab-2027!x": true,
+    "the password is hunter-2": true,
+    "pass: letmein": true,
+    "use the deploy key, there is no password needed": false,
+    "use ~/.ssh/id_ed25519 instead": false,
+    "run it on host-a or sfpl-ai-01": false,
+    "root@db-1.internal": false,
+    "https://wiki.local/creds": false,
+    "10.6.32.15": false,
+    "Docker GitHub Overleaf": false,
+  };
+  for (const [text, want] of Object.entries(credCases)) {
+    const got = vault.credentialTokens(text).length > 0;
+    t(got === want, `credential token ${want ? "caught" : "ignored"}: ${JSON.stringify(text.slice(0, 46))}`, JSON.stringify(vault.credentialTokens(text)));
+  }
+
   const promptCases = {
     "root@db-1.internal's password:": true,
     "Enter passphrase for key '/home/ubadmin/.ssh/id_ed25519':": true,

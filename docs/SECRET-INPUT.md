@@ -106,8 +106,14 @@ Disable the detectors with `PI_NOTIFY_SECRET_DETECT=0` (credential prompts) or r
 * Storage is `0600` and separated from the inbox (`secret-requests/`, `secret-keys/`,
   `secret-inbox/`). Opening a value deletes key + ciphertext + window. `purgeSecrets()` (run by the
   heartbeat) sweeps expired windows and stale ciphertext.
-* E-mail replies to a 🔐 card that *look like* a credential are refused (the human is pointed at the
-  page); prose guidance ("use the deploy key") is accepted and reaches the agent normally.
+* E-mail replies to a 🔐 card that carry a credential are refused (`vault.credentialTokens()`: any
+  token mixing letters with digits/symbols, plus a phrase backstop for "password is …"), and the
+  human gets **one** mail pointing at the page (`notifySecretByMail`) - never a nagging loop.
+  Prose guidance ("use ~/.ssh/id_ed25519 on host-a", `root@db-1.internal`) is accepted, because
+  paths, URLs, hostnames and `user@host` are not passwords.
+* The detector is a backstop, not a proof: a password that looks exactly like `user@trux-01` or a
+  plain lowercase word ("hunter") cannot be distinguished from prose. That is why the 🔐 card has no
+  mail button at all, spells out the reason, and the page is the only supported entry.
 * `redactSecrets()` scrubs `password=…`, `sshpass -p…`, `SSHPASS=…`, private-key blocks and the
   usual env vars from anything the product stores, logs or injects.
 
